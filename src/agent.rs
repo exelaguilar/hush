@@ -450,7 +450,7 @@ pub fn run(open: bool, page: Option<String>) {
         let event = wake_event.clone();
         move || event.set()
     };
-    let events: Vec<ipc::Event> = [
+    let Some(events) = [
         ipc::EV_SHOW,
         ipc::EV_REPAIR,
         ipc::EV_RESTART,
@@ -458,11 +458,10 @@ pub fn run(open: bool, page: Option<String>) {
         ipc::EV_PREFS,
     ]
     .iter()
-    .filter_map(|name| ipc::Event::create(name))
-    .collect();
-    if events.len() != 5 {
+    .map(|name| ipc::Event::create(name))
+    .collect::<Option<Vec<_>>>() else {
         return;
-    }
+    };
     let mut agent = Agent::new(wake);
     agent.tick();
     // Without a tray icon the window is the only way in.

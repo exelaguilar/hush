@@ -5,7 +5,7 @@
 <h1 align="center">Hush</h1>
 
 <p align="center">
-  <b>Clean up your real microphone in every app. No virtual mic, no cloud, no fuss.</b>
+  <b>Clean up your real microphone in Windows. No virtual mic or cloud processing.</b>
 </p>
 
 <p align="center">
@@ -29,9 +29,10 @@
 ---
 
 Your microphone hears everything: the fan, the keyboard, the mouse, the room.
-**Hush removes it before any app gets the audio.** It runs inside Windows'
-own audio engine, on the microphone you already use. Discord, games, OBS,
-Teams and your browser keep their settings and just get a cleaner voice.
+**Hush reduces background noise in the Windows audio engine** on the
+microphone you already use. Apps such as Discord, games, OBS, and Teams get
+the processed signal when they use that mic with audio enhancements enabled.
+Apps that request raw capture can bypass the effect.
 
 There's nothing to switch to and nothing to route. You don't create an
 account and nothing goes to a server. Hush sits in your tray and keeps
@@ -39,10 +40,9 @@ your mic clean.
 
 ## Why Hush
 
-**It works in every app, automatically.**
-Most noise removers make you pick a virtual microphone in each app. Hush
-cleans the real one, so every app gets the result. It processes once,
-however many apps are listening.
+**It works on your physical microphone.**
+Keep selecting your usual microphone in each app. Hush attaches its effect
+to the selected Windows capture endpoint.
 
 **Everything runs on your PC.**
 Noise removal uses DeepFilterNet 3, an open-source neural model, on your
@@ -50,25 +50,25 @@ CPU. No GPU is needed. Your voice never leaves your PC, and Hush makes no
 network calls unless you click **Check for updates**.
 
 **It's light.**
-It uses about 3% of one CPU core. There's no driver, so it works with Secure
+Audio processing uses about 3% to 5% of one CPU core in the developer's measurements. There's no driver, so it works with Secure
 Boot on. Close the window and Hush keeps working from the tray in about 3 MB
 of memory.
 
 **It keeps itself working.**
 If you unplug and replug your mic and Windows drops Clean Mic, Hush notices
-and puts it back on its own, then tells you it did.
+and attempts to put it back if automatic repair is enabled. Notifications can report the result.
 
 ## What it does
 
 | | |
 | --- | --- |
-| **Background noise removed** | Fans, keyboards, traffic and room hum are taken out by a neural model built for speech. |
-| **Silence between words** | A voice gate fades your mic out when you stop talking. A single key click doesn't open it, and your first syllable isn't cut off. |
-| **Clicks tamed while you talk** | Sharp keyboard and mouse clicks under your voice are ducked. |
+| **Background noise reduced** | A neural model built for speech reduces steady noise such as fans and room hum. |
+| **Quieter pauses** | A voice gate fades your mic down when you stop talking. It looks for sustained speech to open and uses look-ahead to preserve the onset. |
+| **Click ducking** | Detectable sharp transients can trigger brief high-frequency ducking. Quieter keyboard clicks under speech can remain audible. |
 | **An even, steady voice** | Auto level and a vocal compressor keep you at a comfortable volume whether you lean in or sit back. |
 | **Voice that sounds like you, only better** | Natural, Warm and Broadcast presets, plus Bass, Clarity and Air, a de-esser and a pop filter. |
 | **Desk-mic mode** | Tell Hush the mic sits on your desk, and it boosts more and protects softer word endings. |
-| **Mic Test** | Hear yourself exactly as others do, hold a button to hear the original, and record a 10-second take. |
+| **Mic Test** | Monitor the selected Windows capture endpoint, hold to compare with reduced processing, and record a 10-second take. |
 | **Hotkeys** | Optional. One key mutes your mic in every app, another turns Clean Mic on and off for a quick before and after. The tray shows the state. |
 | **Level warnings** | Hush tells you when your mic is clipping or too quiet to clean well. |
 | **Microphone health watch** | Notices a disconnected mic, or Clean Mic going missing after a replug, and repairs it without an administrator prompt. |
@@ -105,12 +105,12 @@ Discord's own noise suppression so your voice isn't cleaned twice.
 > downloaded it from this repository's Releases page.
 
 **Check it's working:** start a call or press **Start test** on the Mic
-Test page. The badge next to **Clean Mic** turns **Active**, and the Noise
-& Gate page shows *Your mic (raw)* next to *What others hear*.
+Test page. The microphone status at the top shows **Active** or **Talking**, and the
+Noise & Gate page shows *Your mic (raw)* next to *What others hear*.
 
 **Upgrading** is just running a newer installer. Your settings are kept.
 **Uninstalling** is in Windows **Settings → Apps → Installed apps → Hush**.
-That removes the plugin, the app and its settings.
+That removes the plugin, the app, shared tuning, and the current user's preferences.
 
 ## Tested properly
 
@@ -128,9 +128,9 @@ Hush wasn't thrown together. Every release went through the same process:
 - **No accidental changes.** Unchanged settings must reproduce the previous
   release's sound byte for byte, so a code change can't quietly change how
   you sound.
-- **99 automated tests** run on every push. Failure paths were tested by
-  deliberately crashing them: if processing ever fails, your mic keeps
-  working unprocessed instead of taking Windows audio down with it.
+- **Automated Windows tests** cover the COM lifecycle, setup and repair
+  decisions, and PCM regression fixtures. Injected Rust panics exercise the
+  APO's buffer restoration and passthrough recovery.
 - **Used daily on real PCs** in Discord calls and games.
 
 Read the full write-up in **[How Hush was tested](docs/testing.md)**. Running
@@ -145,8 +145,8 @@ it on a different mic or PC? [Tell us how it went](../../issues/new/choose).
 - **Not a copy of NVIDIA Broadcast or SteelSeries Sonar,** and it doesn't
   claim to sound like them. It doesn't remove room echo or other people's
   voices yet.
-- **Privacy:** Hush never records you. Mic Test records only when you press
-  **Record**, and keeps the file on your PC. **Check for updates** is the
+- **Privacy:** Mic Test captures audio when you start a test, and writes a
+  local recording when you save a take. **Check for updates** is the
   only network call, and it runs only when you click it.
 
 <details>
@@ -179,12 +179,12 @@ diagnostics** (Settings → Support).
 ## Under the hood
 
 Hush is written in Rust. It installs an audio processing object (APO) on
-your microphone, which Windows' audio engine runs on every buffer before any
-app sees it:
+your microphone, which the Windows audio engine runs on capture streams that
+use the endpoint effect:
 
 ```text
-mic → rumble filter → DeepFilterNet 3 + voice gate → click ducking → voice EQ
-    → auto level → de-esser → limiter → every app
+mic → rumble filter → DeepFilterNet 3 + voice gate → click ducking → pop guard
+    → voice EQ → auto level + compressor → saturation → de-esser → limiter
 ```
 
 - [Technical details](docs/technical.md): requirements, cost, files,

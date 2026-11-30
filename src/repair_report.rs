@@ -1,5 +1,8 @@
 //! Repair results shared by the unelevated client and the privileged helper.
 
+pub const BLOCKED_REPORTS: [(&str, &str); 2] =
+    [("repair", "RepairBlocked"), ("restart", "RestartBlocked")];
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RepairReport {
     pub generation: u64,
@@ -44,14 +47,37 @@ impl RepairReport {
     }
 
     pub fn read() -> Option<Self> {
-        use crate::machine_state::{self, REPAIR_REPORT};
-        Self::parse(&machine_state::read(REPAIR_REPORT).ok()?)
+        Self::read_key(crate::machine_state::REPAIR_REPORT)
+    }
+
+    pub fn read_blocked(operation: &str) -> Option<Self> {
+        Self::read_key(Self::blocked_key(operation)?)
+    }
+
+    pub fn blocked_key(operation: &str) -> Option<&'static str> {
+        BLOCKED_REPORTS
+            .iter()
+            .find_map(|&(op, key)| (op == operation).then_some(key))
+    }
+
+    fn read_key(key: &str) -> Option<Self> {
+        Self::parse(&crate::machine_state::read(key).ok()?)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::RepairReport;
+
+    #[test]
+    fn blocked_operations_use_separate_keys_from_completed_repairs() {
+        let repair = RepairReport::blocked_key("repair").unwrap();
+        let restart = RepairReport::blocked_key("restart").unwrap();
+        assert_ne!(repair, restart);
+        assert_ne!(repair, crate::machine_state::REPAIR_REPORT);
+        assert_ne!(restart, crate::machine_state::REPAIR_REPORT);
+        assert_eq!(RepairReport::blocked_key("unknown"), None);
+    }
 
     #[test]
     fn rejects_old_or_unrelated_results_even_in_the_same_second() {

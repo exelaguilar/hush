@@ -12,7 +12,7 @@
 use crate::health::Health;
 use std::path::PathBuf;
 use windows::Win32::{
-    Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE},
+    Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE},
     Security::SECURITY_ATTRIBUTES,
     System::Threading::{CreateEventW, OpenEventW, SetEvent, EVENT_MODIFY_STATE},
 };
@@ -100,14 +100,17 @@ impl Event {
             bInheritHandle: false.into(),
         };
         loop {
-            let handle =
-                unsafe { CreateEventW(Some(&attributes), false, false, PCWSTR(name.as_ptr())) }
-                    .ok()?;
-            if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-                return Some(Event(handle));
-            }
-            unsafe {
-                let _ = CloseHandle(handle);
+            match unsafe { CreateEventW(Some(&attributes), false, false, PCWSTR(name.as_ptr())) } {
+                Ok(handle) => {
+                    if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+                        return Some(Event(handle));
+                    }
+                    drop(Event(handle));
+                }
+                // Creating an already open event requests full access on the
+                // existing object. Its DACL can deny that access until it closes.
+                Err(error) if error.code() == ERROR_ACCESS_DENIED.to_hresult() => {}
+                Err(_) => return None,
             }
             if std::time::Instant::now() >= deadline {
                 hush_apo::settings::trace(&format!("ipc: {name} is held by another process"));

@@ -59,16 +59,18 @@ Measurements guide the work, but the final decision is always made by ear.
 ## Automated tests
 
 CI runs `cargo test --workspace --exclude hush-installer --all-targets`
-on a GitHub-hosted Windows machine. The release gate also compares synthetic
+and checks the installer separately on GitHub-hosted Windows machines.
+The release gate also compares synthetic
 PCM from the candidate and the 1.2.0 APO on the same machine using
 `tools/check-pcm.ps1`.
 
 | Area | Tests | Examples |
 | --- | --- | --- |
-| Audio plugin | 52 | Noise and click removal; a single click never opens the gate; soft word endings keep it open; limiter never exceeds its ceiling; other sample rates; real-time worker pacing; stream start without a fast-forward; watchdog and panic fallback; settings that survive garbage and read failures; concurrent settings edits wait instead of failing; the CPU figure averages 10 s and forgets pauses |
+| Audio plugin | 51 active, 1 ignored | Noise and click removal; a single click never opens the gate; soft word endings keep it open; limiter never exceeds its ceiling; other sample rates; real-time worker pacing; stream start without a fast-forward; watchdog and panic fallback; settings that survive garbage and read failures; concurrent settings edits wait instead of failing; the CPU figure averages 10 s and forgets pauses |
 | COM integration | 3 | Recreates how Windows' audio engine creates and aggregates the plugin |
-| App | 45 | Health watch decisions and rate limits; agent state file; window position; app display names; level warnings; diagnostics; settings import validation; version comparison; notification XML; setup lock and named events wait out a previous holder |
-| Setup tool | 9 | Repair planning: an unplugged mic, a mic back under a new ID, two mics with the same name; install record and repair task XML |
+| App | 46 active, 2 ignored | Health watch decisions and rate limits; agent state file; window position; app display names; level warnings; diagnostics; settings import validation; version comparison; notification XML; setup lock and named events wait out a previous holder |
+| Setup tool | 10 | Repair planning: an unplugged mic, a mic back under a new ID, two mics with the same name; install record and repair task XML |
+| Installer | 7 | Payload codec and exact binary match, native shortcut creation in a temporary directory, and shared setup helpers |
 
 ## Failure testing
 
@@ -77,17 +79,26 @@ not go down with it.
 
 - **Processing crash.** A panic is injected mid-buffer, including after
   in-place writes. The test checks that the original audio is restored and
-  that the stream then passes audio through unprocessed. A crash inside
-  `audiodg.exe` would otherwise take down all Windows audio.
+  that the stream then passes audio through unprocessed. This exercises a
+  Rust unwind. The panic hook runs before the fallback and can still block.
 - **Model worker failure.** An injected worker panic falls back to the
-  unprocessed mic. A watchdog does the same after 400 ms of continuous
-  underruns. Both have tests.
+  denoiser input while downstream processing continues. A watchdog does the
+  same after 400 ms of continuous underruns. Both have tests.
 - **Setup.** Switching microphones attaches the new one before releasing the
-  old one, and rolls back registry changes if any step fails. Hush never
-  replaces another product's effect on a microphone.
+  old one. Setup checks slot ownership before writing and attempts to roll
+  back its endpoint writes if attachment or record saving fails.
 - **Byte-for-byte audits.** The [0.4.8 beta audit](beta-audit-0.4.8.md)
   re-checked start-up, recovery and setup, and confirmed the sound matched
   0.4.7 exactly.
+
+## Debug UI screenshots
+
+Build the app with `cargo build --offline --locked --bin hush`. For a static
+layout check, set `HUSH_SHOT` to a writable PNG path, `HUSH_SHOT_SIZE=680x480`,
+`HUSH_PAGE` to `microphone`, `noise`, `voice`, `test`, `settings` or `about`,
+and `HUSH_THEME` to `light` or `dark`. Run `target\debug\hush.exe` for each
+page and theme. Also capture a page with `HUSH_SHOT_SIZE` unset to check the
+default 1080×720 layout. Leave `HUSH_SHOT_TEST` unset to avoid opening the microphone.
 
 ## Tried it on your setup?
 

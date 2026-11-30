@@ -28,8 +28,8 @@
   location, and the repair tasks check where they run from.
 - Installs and upgrades put back the previous program files if copying
   fails, and the installer writes a log to `%ProgramFiles%\Hush\install.log`.
-- Uninstalling from *Installed apps* waits for removal and tells you when
-  it is done. It also removes the setup lock file.
+- Uninstalling from *Installed apps* waits for removal and shows the
+  result. Setup attempts to remove its lock file during uninstall.
 
 **Behind the scenes**
 - Releases check the sound byte for byte against 1.2.0, verify that the
@@ -168,9 +168,9 @@ The sound is unchanged from 1.2.0.
   byte for byte.
 
 **Reliability**
-- If Clean Mic processing ever crashes, the microphone keeps working
-  unprocessed instead of taking down all Windows audio. The failure is logged
-  to the Application event log.
+- If Clean Mic's DSP raises a Rust panic, the APO restores the current
+  buffer and switches the stream to passthrough. The settings watcher
+  attempts to log the fault to the Application event log.
 - If Setup cannot attach Clean Mic to the chosen microphone, Hush still
   installs, appears in *Installed apps*, and explains how to turn Clean Mic on
   from the app. Before, a failure here left files behind with no uninstall

@@ -9,17 +9,17 @@ it. For the full signal chain and design notes, see
 ## How it runs
 
 Hush installs an audio processing object (APO) on one microphone endpoint.
-Windows' audio engine (`audiodg.exe`) loads it and runs every captured buffer
-through it, before any app sees the audio:
+Windows' audio engine (`audiodg.exe`) loads it for capture streams that use
+the endpoint effect:
 
 ```text
 mic → rumble filter → DeepFilterNet 3 + voice gate → click ducking → pop guard
     → voice EQ → auto level + compressor → saturation → de-esser → limiter → apps
 ```
 
-Because the cleanup happens inside the audio engine, every app that opens
-that microphone gets the cleaned signal. You don't need a virtual device or a
-driver, and the audio is processed once however many apps are listening.
+Apps using that endpoint with audio enhancements get the processed signal.
+Raw capture can bypass the APO. Hush uses the physical device and Windows'
+existing audio engine.
 
 | Part | What it does |
 | --- | --- |
@@ -34,7 +34,7 @@ The app and plugin use `%ProgramData%\Hush` for tuning and
 | File | Purpose |
 | --- | --- |
 | `mic.conf` | Settings. Written by the app and polled by the plugin every 250 ms. |
-| `status.txt` | Heartbeat written by the plugin once a second while audio flows, with its own CPU use over that second. |
+| `status.txt` | Heartbeat written by the plugin once a second while audio flows, with CPU use averaged over the last 10 seconds. |
 | `live.bin` | Memory-mapped meter levels, updated 20 times a second. |
 
 Setup stores the installed endpoint record and repair results under
@@ -51,7 +51,8 @@ App preferences such as startup, tray, mute hotkey and notifications live in
 - **Audio enhancements** turned on for the microphone in **Settings → System →
   Sound → (your mic)**. Windows skips every effect plugin when they are off.
 - Works with Secure Boot on, because Hush installs no driver.
-- Any capture sample rate. Rates other than 48 kHz are resampled internally.
+- APO formats use 32-bit float, one to eight channels, and 8–384 kHz.
+  Rates other than 48 kHz are resampled internally.
 
 ## Cost
 
@@ -59,7 +60,7 @@ App preferences such as startup, tray, mute hotkey and notifications live in
 | --- | --- |
 | CPU | About 3% to 5% of one core for the audio processing. Measured live by the plugin on the developer's PC: 0.8% to 3.4% of one core during a Discord call, and an average of about 5% (single seconds from 1.8% to 9.6%) on another day. **About → Status** shows the figure for your PC, averaged over the last 10 seconds. The tray app adds well under 0.1% while idle. |
 | Added delay | About 75 ms, calculated from the model's look-ahead plus a 20 ms safety buffer. Not measured end to end. |
-| Memory | The tray app uses about 3 MB. The window adds about 80 MB, mostly the graphics driver, only while it is open. The neural model loads inside `audiodg.exe` while a stream is open. |
+| Memory | The tray app measured about 3 MB on the developer's PC. The separate window process loads the graphics driver and releases its memory when it exits. The neural model loads inside `audiodg.exe` while a stream is open. |
 | Network | None. The only network call is **Check for updates**, which runs only when you click it. |
 
 When **Clean Mic** is off, the effects are bypassed. The model keeps running
@@ -68,12 +69,12 @@ at a nearly inaudible setting so the audio stream's delay stays constant.
 ## Microphone health and repair
 
 The tray app watches the microphone that Clean Mic is installed on. It
-listens for Windows device changes and probes about once a second, reusing
-its last device scan until Windows reports a change:
+listens for Windows device changes and probes about once a second. Windows
+notifications invalidate the device cache, which also refreshes every 5 s:
 
 | State | Detected by | Action |
 | --- | --- | --- |
-| Disconnected | The endpoint is not active, and no endpoint with the same name is active. | Notification after 3 s. Shorter USB blips are ignored. |
+| Disconnected | The endpoint is inactive and Hush cannot match an active endpoint by name and device container. | Notification after 3 s. Shorter USB blips are ignored. |
 | Missing | The mic is back, but Hush's effect is not on it, because Windows dropped it or the mic came back under a new endpoint ID. | Runs the repair task. |
 | Not processing | An app is capturing from the mic, but the plugin has reported no audio for 4 s. | Restarts Windows audio once, through the restart task. |
 | Bypassed | Still not processing 15 s after a restart. Usually an app is asking Windows for raw audio. | Tells you, and stops retrying. |
@@ -85,7 +86,8 @@ run as SYSTEM and have fixed command lines:
 - `\Hush\Restart Clean Mic` runs `repair --restart-audio --quiet --scheduled`.
 
 A standard user may start these tasks but not change them. They are only
-created when `hush-setup.exe` runs from `%ProgramFiles%\Hush`. Automatic
+created when `hush-setup.exe` runs from `%ProgramFiles%\Hush`. Newly registered
+tasks have a three-minute execution limit. Automatic
 repairs are limited to one every 2 minutes and three every 30 minutes, and
 they never show an administrator prompt. If the tasks are missing, **Fix
 now** can fall back to an elevated repair once.
@@ -112,8 +114,8 @@ now** can fall back to an elevated repair once.
 Requires Rust (stable, MSVC toolchain) on Windows.
 
 ```powershell
-cargo build --workspace --release
-cargo test --workspace --exclude hush-installer --all-targets
+cargo build --release --workspace --exclude hush-installer --offline --locked
+cargo test --workspace --exclude hush-installer --all-targets --offline --locked
 powershell -ExecutionPolicy Bypass -File .\package.ps1   # -> dist\Hush-Setup-<version>.exe and .sha256
 ```
 
@@ -122,7 +124,7 @@ brotli-compresses `hush.exe`, `hush-setup.exe` and `hush_apo.dll` from
 `SM_PAYLOAD_DIR` (default `target\release`) into `OUT_DIR`, each behind its
 original length. At install time the installer unpacks them in memory,
 checks every length, and only then touches the system. Run
-`cargo test -p hush-installer` for its codec tests, with `SM_PAYLOAD_DIR` set
+`cargo test -p hush-installer --offline --locked` for its tests, with `SM_PAYLOAD_DIR` set
 and `__COMPAT_LAYER=RunAsInvoker` (the installer manifest requires elevation
 and the test executable shares it).
 `package.ps1` sets `CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3` so the
@@ -132,7 +134,7 @@ installer.
 `Hush-Setup.exe /S` (or `--silent`) installs with no window, and must run
 elevated. It attaches Clean Mic to the microphone Hush already uses (else
 the first physical one), keeps your saved settings, does not launch the app,
-and exits 0 on success (1 if a requested attachment fails or setup fails).
+and exits 0 on success (1 if setup fails or completes with a warning).
 When the install directory is available, details are written to
 `%ProgramFiles%\Hush\install.log`.
 

@@ -435,12 +435,15 @@ mod install {
         }
         log(log_to, "Removing SteelMixer");
         // The old app holds files in its folder open; close it first.
-        let _ = system_tool("taskkill.exe").and_then(|mut command| {
-            command
-                .args(["/im", "steelmixer.exe", "/f"])
-                .creation_flags(NO_WINDOW)
-                .output()
-        });
+        if let Err(error) =
+            crate::windows_setup_paths::stop_installed_app(&old_dir.join("steelmixer.exe"))
+        {
+            log(
+                log_to,
+                format!("Could not close the installed SteelMixer: {error}"),
+            );
+            return;
+        }
         if run_logged(
             log_to,
             Command::new(&old_setup).args(["uninstall-app", "--quiet"]),
@@ -451,17 +454,32 @@ mod install {
                 log_to,
                 "SteelMixer could not be removed. Its installation was left in place.",
             );
-            return;
         }
-        // The old uninstaller deletes its folder shortly after it exits; make
-        // sure nothing is left behind either way.
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        let _ = fs::remove_dir_all(&old_dir);
     }
 
     /// Installs Hush. `Ok(Some(warning))` means Hush itself is installed
     /// and removable, but part of microphone setup could not finish.
     pub fn run(options: Options, log_to: Log) -> Outcome {
+        let outcome = install(options, &log_to);
+        match &outcome {
+            Ok(None) => {}
+            Ok(Some(warning)) => log(&log_to, format!("WARNING: {warning}")),
+            Err(error) => log(&log_to, format!("FAILED: {error}")),
+        }
+        if let Err(error) = save_log(&log_to) {
+            log(&log_to, format!("Could not save the install log: {error}"));
+        }
+        outcome
+    }
+
+    fn save_log(log_to: &Log) -> std::io::Result<()> {
+        let dir = program_dir()?;
+        crate::windows_setup_paths::ensure_protected(&dir, true)?;
+        let text = log_to.lock().unwrap().join("\r\n");
+        write_file(&dir.join("install.log"), text.as_bytes())
+    }
+
+    fn install(options: Options, log_to: &Log) -> Outcome {
         let dir = program_dir().map_err(|e| e.to_string())?;
         // Decompress everything first so a damaged installer fails before
         // anything on this PC is touched.
@@ -470,7 +488,7 @@ mod install {
         let apo_dll = APO_DLL.unpack()?;
         let guard = crate::windows_setup_paths::setup_lock()
             .map_err(|e| format!("Another Hush setup or repair is running: {e}"))?;
-        log(&log_to, "Closing Hush if it is running");
+        log(log_to, "Closing Hush if it is running");
         if dir.exists() {
             crate::windows_setup_paths::ensure_plain_dir(&dir).map_err(|e| e.to_string())?;
             crate::windows_setup_paths::ensure_protected(&dir, true).map_err(|e| e.to_string())?;
@@ -478,9 +496,9 @@ mod install {
                 .map_err(|e| e.to_string())?;
         }
 
-        migrate_from_steelmixer(&log_to);
+        migrate_from_steelmixer(log_to);
 
-        log(&log_to, format!("Copying files to {}", dir.display()));
+        log(log_to, format!("Copying files to {}", dir.display()));
         fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         crate::windows_setup_paths::ensure_plain_dir(&dir).map_err(|e| e.to_string())?;
         crate::windows_setup_paths::ensure_protected(&dir, true).map_err(|e| e.to_string())?;
@@ -493,7 +511,7 @@ mod install {
                 ("THIRD-PARTY-NOTICES.txt", NOTICES.as_bytes()),
             ],
         )?;
-        log(&log_to, "Registering in Installed apps");
+        log(log_to, "Registering in Installed apps");
         register_uninstall(&dir)?;
 
         drop(guard);
@@ -515,7 +533,7 @@ mod install {
                     if let Some(desk) = options.desk_mic {
                         setup.args(["--desk-mic", if desk { "on" } else { "off" }]);
                     }
-                    run_logged(&log_to, &mut setup)
+                    run_logged(log_to, &mut setup)
                 })();
                 let _ = fs::remove_dir_all(&staging);
                 result.map_err(|e| format!("Clean Mic setup could not finish: {e}"))
@@ -529,10 +547,10 @@ mod install {
                 .map_err(|e| format!("Another Hush setup or repair is running: {e}"))?;
             let target = dir.join("hush_apo.dll");
             if write_file(&target, &apo_dll).is_err() {
-                let written = audio(&log_to, false).and_then(|()| {
+                let written = audio(log_to, false).and_then(|()| {
                     write_file(&target, &apo_dll).map_err(|e| format!("hush_apo.dll: {e}"))
                 });
-                let restarted = audio(&log_to, true);
+                let restarted = audio(log_to, true);
                 match (written, restarted) {
                     (Err(write), Err(restart)) => {
                         return Err(format!("{write}. Windows Audio restart: {restart}"))
@@ -542,48 +560,38 @@ mod install {
                 }
             }
         }
-        let warning = attached.err();
-        if let Some(warning) = &warning {
-            log(&log_to, warning.clone());
-        }
+        let mut warning = attached.err();
 
         // Automatic repairs (after a replug) run through two scheduled
         // tasks. Only the installed hush-setup.exe may create them, so this
         // runs after the staging copy is gone. Without them Hush still
         // works and asks for permission to repair.
-        log(&log_to, "Creating the repair tasks");
+        log(log_to, "Creating the repair tasks");
         if let Err(error) = run_logged(
-            &log_to,
+            log_to,
             Command::new(dir.join("hush-setup.exe")).arg("create-repair-tasks"),
         ) {
-            log(
-                &log_to,
-                format!("  warning: could not create the repair tasks ({error}); Hush will ask for permission to repair"),
+            let task_warning = format!(
+                "Could not create the automatic repair tasks ({error}). Fix now may ask for administrator permission."
             );
+            warning = Some(match warning {
+                Some(previous) => format!("{previous}\n{task_warning}"),
+                None => task_warning,
+            });
         }
 
-        log(&log_to, "Adding Start menu shortcut");
+        log(log_to, "Adding Start menu shortcut");
         let shortcut = data_dir()
             .map_err(|e| e.to_string())?
             .join(r"Microsoft\Windows\Start Menu\Programs\Hush.lnk");
-        let script = "$ErrorActionPreference = 'Stop'; $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:HUSH_SETUP_SHORTCUT); $s.TargetPath = $env:HUSH_SETUP_TARGET; $s.WorkingDirectory = $env:HUSH_SETUP_DIR; $s.IconLocation = $env:HUSH_SETUP_TARGET + ',0'; $s.Description = 'Hush'; $s.Save()";
-        run_logged(
-            &log_to,
-            system_tool(r"WindowsPowerShell\v1.0\powershell.exe")
-                .map_err(|e| e.to_string())?
-                .args(["-NoProfile", "-NonInteractive", "-Command", script])
-                .env("HUSH_SETUP_SHORTCUT", shortcut)
-                .env("HUSH_SETUP_TARGET", dir.join("hush.exe"))
-                .env("HUSH_SETUP_DIR", &dir),
-        )
-        .map_err(|e| format!("creating shortcut: {e}"))?;
+        create_shortcut(&shortcut, &dir).map_err(|e| format!("creating shortcut: {e}"))?;
 
         crate::machine_state::write(
             "StartOnFirstLaunch",
             if options.start_with_windows { "1" } else { "0" },
         )
         .map_err(|error| format!("saving the startup preference: {error}"))?;
-        log(&log_to, "Done");
+        log(log_to, "Done");
         Ok(warning)
     }
 
@@ -591,8 +599,8 @@ mod install {
     /// the microphone Hush is already attached to (else the first physical
     /// one, if any), the same defaults the wizard offers, and the app is not
     /// launched. Needs elevation (the manifest asks for it). Returns the
-    /// process exit code: 0 when Hush is installed (a microphone setup
-    /// warning still counts), 1 on failure. A log is written to
+    /// process exit code: 0 for success, 1 when setup fails or is incomplete.
+    /// A log is written to
     /// `%ProgramFiles%\Hush\install.log` when the program folder is available.
     pub fn run_silent() -> i32 {
         let options = Options {
@@ -600,26 +608,54 @@ mod install {
             desk_mic: (!has_saved_mic_settings()).then_some(true),
             start_with_windows: start_with_windows_default(),
         };
-        let log_to: Log = Arc::new(Mutex::new(Vec::new()));
-        let outcome = run(options, log_to.clone());
-        let mut text = log_to.lock().unwrap().join("\r\n");
-        let code = match &outcome {
+        let log_to = Arc::new(Mutex::new(Vec::new()));
+        match run(options, log_to) {
             Ok(None) => 0,
-            Ok(Some(warning)) => {
-                text.push_str(&format!("\r\nWARNING: {warning}"));
-                1
-            }
-            Err(error) => {
-                text.push_str(&format!("\r\nFAILED: {error}"));
-                1
-            }
-        };
-        if let Ok(dir) = program_dir() {
-            if crate::windows_setup_paths::ensure_protected(&dir, true).is_ok() {
-                let _ = write_file(&dir.join("install.log"), text.as_bytes());
-            }
+            Ok(Some(_)) | Err(_) => 1,
         }
-        code
+    }
+
+    fn create_shortcut(shortcut: &Path, dir: &Path) -> windows::core::Result<()> {
+        use windows::{
+            core::{w, Interface, HSTRING},
+            Win32::{
+                System::Com::{
+                    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
+                    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+                },
+                UI::Shell::{IShellLinkW, ShellLink},
+            },
+        };
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        let result = (|| unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let executable = HSTRING::from(dir.join("hush.exe").as_os_str());
+            link.SetPath(&executable)?;
+            link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+            link.SetIconLocation(&executable, 0)?;
+            link.SetDescription(w!("Hush"))?;
+            link.cast::<IPersistFile>()?
+                .Save(&HSTRING::from(shortcut.as_os_str()), true)
+        })();
+        unsafe { CoUninitialize() };
+        result
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn writes_a_shell_link_to_a_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("hush-installer-link-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("hush.exe");
+        fs::write(&target, []).unwrap();
+        let shortcut = dir.join("Hush.lnk");
+        let created = create_shortcut(&shortcut, &dir);
+        let bytes = fs::read(&shortcut);
+        let _ = fs::remove_file(shortcut);
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
+        created.unwrap();
+        assert!(bytes.unwrap().starts_with(&[0x4c, 0, 0, 0, 1, 0x14, 2, 0]));
     }
 
     fn register_uninstall(dir: &Path) -> Result<(), String> {
@@ -673,7 +709,7 @@ mod install {
 mod wizard {
     use crate::{icon_art, install, theme};
     use eframe::egui::{self, RichText, TextureHandle};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Arc, Mutex};
 
     #[derive(PartialEq, Clone, Copy)]
     enum Step {
@@ -694,7 +730,8 @@ mod wizard {
         start_with_windows: bool,
         launch: bool,
         log: install::Log,
-        result: Arc<Mutex<Option<install::Outcome>>>,
+        job: Option<mpsc::Receiver<install::Outcome>>,
+        result: Option<install::Outcome>,
     }
 
     impl Wizard {
@@ -723,7 +760,8 @@ mod wizard {
                 start_with_windows: install::start_with_windows_default(),
                 launch: true,
                 log: Arc::new(Mutex::new(Vec::new())),
-                result: Arc::new(Mutex::new(None)),
+                job: None,
+                result: None,
             }
         }
 
@@ -738,12 +776,18 @@ mod wizard {
                 desk_mic: self.desk_mic,
                 start_with_windows: self.start_with_windows,
             };
-            let (log, result, ctx) = (self.log.clone(), self.result.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let outcome = install::run(options, log);
-                *result.lock().unwrap() = Some(outcome);
+            let (sender, receiver) = mpsc::channel();
+            let (log, ctx) = (self.log.clone(), ctx.clone());
+            match std::thread::Builder::new().spawn(move || {
+                let _ = sender.send(install::run(options, log));
                 ctx.request_repaint();
-            });
+            }) {
+                Ok(_) => self.job = Some(receiver),
+                Err(error) => {
+                    self.result = Some(Err(format!("Could not start installation: {error}")));
+                    self.step = Step::Done;
+                }
+            }
         }
 
         fn header(&self, ui: &mut egui::Ui, title: &str, subtitle: &str) {
@@ -787,7 +831,7 @@ mod wizard {
                                 ui.spinner();
                             }
                             Step::Done => {
-                                let ok = matches!(*self.result.lock().unwrap(), Some(Ok(_)));
+                                let ok = matches!(self.result, Some(Ok(_)));
                                 if theme::primary_button(ui, "Finish").clicked() {
                                     if ok && self.launch {
                                         install::launch_app();
@@ -803,10 +847,27 @@ mod wizard {
     }
 
     impl eframe::App for Wizard {
-        fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-            if self.step == Step::Installing && self.result.lock().unwrap().is_some() {
+        fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+            if let Some(job) = &self.job {
+                let outcome = match job.try_recv() {
+                    Ok(outcome) => outcome,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        Err("The installer worker exited unexpectedly.".into())
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        if ctx.input(|input| input.viewport().close_requested()) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                        }
+                        return;
+                    }
+                };
+                self.result = Some(outcome);
+                self.job = None;
                 self.step = Step::Done;
             }
+        }
+
+        fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
             let p = theme::palette(ui);
             egui::CentralPanel::default()
                 .frame(
@@ -912,8 +973,8 @@ mod wizard {
         }
 
         fn progress(&mut self, ui: &mut egui::Ui) {
-            let result = self.result.lock().unwrap().clone();
-            let (title, subtitle) = match &result {
+            let result = &self.result;
+            let (title, subtitle) = match result {
                 None => (
                     "Installing…",
                     "This takes a few seconds. Windows audio restarts briefly.",
@@ -923,7 +984,7 @@ mod wizard {
                     "Find it in the Start menu and the system tray.",
                 ),
                 Some(Ok(Some(_))) => (
-                    "Hush is installed with an audio setup warning",
+                    "Hush is installed with a setup warning",
                     "Review the details below, then check the microphone in Hush.",
                 ),
                 Some(Err(_)) => (
@@ -941,7 +1002,7 @@ mod wizard {
                         for line in self.log.lock().unwrap().iter() {
                             ui.label(RichText::new(line).small().color(p.muted_foreground));
                         }
-                        if let Some(Err(error) | Ok(Some(error))) = &result {
+                        if let Some(Err(error) | Ok(Some(error))) = result {
                             ui.label(RichText::new(error).color(p.destructive));
                         }
                     });

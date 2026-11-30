@@ -81,8 +81,52 @@ impl MuteKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn preference(self) -> eframe::egui::ThemePreference {
+        use eframe::egui::ThemePreference;
+        match self {
+            Self::System => ThemePreference::System,
+            Self::Dark => ThemePreference::Dark,
+            Self::Light => ThemePreference::Light,
+        }
+    }
+}
+
+pub fn parse_accent(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
+}
+
+pub fn format_accent([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
+    pub appearance: Appearance,
+    pub accent: Option<[u8; 3]>,
     /// Closing the window keeps Hush running in the tray.
     pub close_to_tray: bool,
     /// Show a one-time hint the first time the window is closed to the tray.
@@ -146,6 +190,8 @@ impl WindowRect {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            appearance: Appearance::System,
+            accent: None,
             close_to_tray: true,
             tray_hint_shown: false,
             mute_hotkey: false,
@@ -195,6 +241,13 @@ pub fn try_load() -> std::io::Result<Prefs> {
             continue;
         };
         match key.trim() {
+            "appearance" => {
+                prefs.appearance = Appearance::ALL
+                    .into_iter()
+                    .find(|item| item.label().eq_ignore_ascii_case(value.trim()))
+                    .unwrap_or_default();
+            }
+            "accent" => prefs.accent = parse_accent(value),
             "close_to_tray" => prefs.close_to_tray = flag(value).unwrap_or(prefs.close_to_tray),
             "tray_hint_shown" => {
                 prefs.tray_hint_shown = flag(value).unwrap_or(prefs.tray_hint_shown)
@@ -234,6 +287,10 @@ pub fn save(prefs: &Prefs) -> std::io::Result<()> {
         on(prefs.toggle_hotkey),
         prefs.toggle_key.id()
     ));
+    text.push_str(&format!("appearance = {}\n", prefs.appearance.label()));
+    if let Some(accent) = prefs.accent {
+        text.push_str(&format!("accent = {}\n", format_accent(accent)));
+    }
     if let Some(window) = prefs.window {
         text.push_str(&format!("window = {}\n", window.id()));
     }
@@ -310,6 +367,15 @@ pub fn set_start_with_windows(enabled: bool) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_parser_accepts_only_six_hex_digits() {
+        assert_eq!(parse_accent(" #0b7487 "), Some([11, 116, 135]));
+        assert_eq!(format_accent([11, 116, 135]), "#0B7487");
+        assert_eq!(parse_accent("#123"), None);
+        assert_eq!(parse_accent("+12345"), None);
+        assert_eq!(parse_accent("雪雪"), None);
+    }
 
     #[test]
     fn window_rect_round_trips_and_rejects_nonsense() {

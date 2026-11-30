@@ -1,5 +1,4 @@
-//! shadcn/ui-inspired look for egui: neutral zinc palette, 1 px borders,
-//! 6-8 px rounding, teal-blue primary, Segoe UI. Follows Windows light/dark.
+//! Shared Hush colours and controls for Windows light and dark themes.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Response,
@@ -7,8 +6,41 @@ use eframe::egui::{
 };
 use std::sync::Arc;
 
-pub const TEAL: Color32 = Color32::from_rgb(20, 184, 196);
-const TEAL_LIGHT_MODE: Color32 = Color32::from_rgb(13, 148, 160);
+pub const SPACE_4: f32 = 4.0;
+pub const SPACE_8: f32 = 8.0;
+pub const SPACE_12: f32 = 12.0;
+pub const SPACE_16: f32 = 16.0;
+pub const SPACE_20: f32 = 20.0;
+pub const SPACE_24: f32 = 24.0;
+pub const SPACE_32: f32 = 32.0;
+pub const CONTROL: f32 = 34.0;
+pub const COMPACT: f32 = 28.0;
+pub const CONTROL_RADIUS: u8 = 6;
+pub const CARD_RADIUS: u8 = 8;
+pub const SHEET_RADIUS: u8 = 10;
+// egui caps corner radii at 255, enough to round both ends of any chip.
+pub const PILL_RADIUS: u8 = u8::MAX;
+pub const BODY: f32 = 14.0;
+pub const SECONDARY: f32 = 12.0;
+pub const METADATA: f32 = 11.0;
+pub const SECTION: f32 = 16.0;
+pub const TITLE: f32 = 30.0;
+pub const ICON: f32 = 16.0;
+pub const SIDEBAR: f32 = 176.0;
+pub const COLLAPSED_SIDEBAR: f32 = 56.0;
+pub const MAX_CONTENT: f32 = 1320.0;
+
+pub fn margin(size: f32) -> Margin {
+    Margin::same(size as i8)
+}
+
+pub fn page_padding(width: f32) -> i8 {
+    (width * 0.03).clamp(SPACE_20, SPACE_32 + SPACE_8).round() as i8
+}
+
+const fn color(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
 
 /// Semantic colours for the current theme.
 #[derive(Clone, Copy)]
@@ -16,10 +48,12 @@ pub struct Palette {
     pub background: Color32,
     pub sidebar: Color32,
     pub card: Color32,
+    pub raised: Color32,
     pub muted: Color32,
     /// Empty part of a slider rail, meter or switch (visible on the card).
     pub track: Color32,
     pub border: Color32,
+    pub control_border: Color32,
     pub foreground: Color32,
     pub muted_foreground: Color32,
     pub primary: Color32,
@@ -30,43 +64,88 @@ pub struct Palette {
 }
 
 pub const DARK: Palette = Palette {
-    background: Color32::from_rgb(9, 9, 11),
-    sidebar: Color32::from_rgb(12, 12, 15),
-    card: Color32::from_rgb(14, 14, 17),
-    muted: Color32::from_rgb(39, 39, 42),
-    track: Color32::from_rgb(39, 39, 42),
-    border: Color32::from_rgb(39, 39, 42),
-    foreground: Color32::from_rgb(250, 250, 250),
-    muted_foreground: Color32::from_rgb(161, 161, 170),
-    primary: TEAL,
-    primary_foreground: Color32::from_rgb(4, 30, 33),
-    success: Color32::from_rgb(34, 197, 94),
-    warning: Color32::from_rgb(245, 158, 11),
-    destructive: Color32::from_rgb(239, 68, 68),
+    background: color(0x111113),
+    sidebar: color(0x171719),
+    card: color(0x1a1a1d),
+    raised: color(0x252529),
+    muted: color(0x2e2e33),
+    track: color(0x44444c),
+    border: color(0x333338),
+    control_border: color(0x72727a),
+    foreground: color(0xf5f5f6),
+    muted_foreground: color(0xb0b0b9),
+    primary: color(0x55c9dc),
+    primary_foreground: color(0x071b21),
+    success: color(0x91d8ad),
+    warning: color(0xf5ca76),
+    destructive: color(0xffa5ac),
 };
 
 pub const LIGHT: Palette = Palette {
-    background: Color32::from_rgb(255, 255, 255),
-    sidebar: Color32::from_rgb(250, 250, 250),
-    card: Color32::from_rgb(255, 255, 255),
-    muted: Color32::from_rgb(240, 240, 242),
-    track: Color32::from_rgb(212, 212, 216),
-    border: Color32::from_rgb(228, 228, 231),
-    foreground: Color32::from_rgb(9, 9, 11),
-    muted_foreground: Color32::from_rgb(113, 113, 122),
-    primary: TEAL_LIGHT_MODE,
+    background: color(0xf3f3f6),
+    sidebar: color(0xebebf0),
+    card: Color32::WHITE,
+    raised: color(0xf2f2f5),
+    muted: color(0xe5e5eb),
+    track: color(0xd4d4dc),
+    border: color(0xdadae1),
+    control_border: color(0x84848f),
+    foreground: color(0x17171b),
+    muted_foreground: color(0x595965),
+    primary: color(0x0b7487),
     primary_foreground: Color32::WHITE,
-    success: Color32::from_rgb(22, 163, 74),
-    warning: Color32::from_rgb(180, 83, 9),
-    destructive: Color32::from_rgb(220, 38, 38),
+    success: color(0x1d7340),
+    warning: color(0x8a5a00),
+    destructive: color(0xb3261e),
 };
 
 pub fn palette(ui: &Ui) -> Palette {
-    if ui.visuals().dark_mode {
-        DARK
-    } else {
-        LIGHT
+    let base = if ui.visuals().dark_mode { DARK } else { LIGHT };
+    Palette {
+        primary: ui.visuals().hyperlink_color,
+        primary_foreground: ui.visuals().selection.stroke.color,
+        ..base
     }
+}
+
+pub fn accent(ctx: &egui::Context, chosen: Option<[u8; 3]>) {
+    for (theme, mut p, dark) in [(Theme::Dark, DARK, true), (Theme::Light, LIGHT, false)] {
+        if let Some([r, g, b]) = chosen {
+            let custom = Color32::from_rgb(r, g, b);
+            // Keep focus and links visible in both themes, even with extreme colours.
+            let ink = p.foreground;
+            let mut adjusted = custom;
+            for _ in 0..16 {
+                if contrast(adjusted, p.background) >= 4.5 && contrast(adjusted, p.card) >= 4.5 {
+                    break;
+                }
+                adjusted = adjusted.lerp_to_gamma(ink, 0.25);
+            }
+            p.primary = adjusted;
+            p.primary_foreground = if contrast(adjusted, Color32::WHITE) >= 4.5 {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            };
+        }
+        ctx.set_visuals_of(theme, visuals_for(p, dark));
+    }
+}
+
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let linear = |v: u8| {
+            let n = f32::from(v) / 255.0;
+            if n <= 0.04045 {
+                n / 12.92
+            } else {
+                ((n + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        linear(c.r()) * 0.2126 + linear(c.g()) * 0.7152 + linear(c.b()) * 0.0722
+    };
+    let (x, y) = (light(a), light(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 pub const SEMIBOLD: &str = "semibold";
@@ -112,13 +191,13 @@ fn visuals_for(p: Palette, dark: bool) -> egui::Visuals {
     } else {
         egui::Visuals::light()
     };
-    let radius = CornerRadius::same(6);
-    v.panel_fill = p.background;
+    let radius = CornerRadius::same(CONTROL_RADIUS);
+    v.panel_fill = p.sidebar;
     v.window_fill = p.card;
     v.window_stroke = Stroke::new(1.0, p.border);
-    v.window_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(CARD_RADIUS);
     v.extreme_bg_color = p.background;
-    v.faint_bg_color = p.muted;
+    v.faint_bg_color = p.raised;
     v.code_bg_color = p.muted;
     v.hyperlink_color = p.primary;
     v.selection.bg_fill = p.primary;
@@ -133,13 +212,13 @@ fn visuals_for(p: Palette, dark: bool) -> egui::Visuals {
     w.noninteractive.corner_radius = radius;
     // Outline-style controls at rest; slider rails use `bg_fill`.
     w.inactive.bg_fill = p.track;
-    w.inactive.weak_bg_fill = p.background;
-    w.inactive.bg_stroke = Stroke::new(1.0, p.border);
+    w.inactive.weak_bg_fill = p.card;
+    w.inactive.bg_stroke = Stroke::new(1.0, p.control_border);
     w.inactive.fg_stroke = Stroke::new(1.0, p.foreground);
     w.inactive.corner_radius = radius;
     w.hovered.bg_fill = p.track;
-    w.hovered.weak_bg_fill = p.muted;
-    w.hovered.bg_stroke = Stroke::new(1.0, p.border);
+    w.hovered.weak_bg_fill = p.raised;
+    w.hovered.bg_stroke = Stroke::new(1.0, p.control_border);
     w.hovered.fg_stroke = Stroke::new(1.0, p.foreground);
     w.hovered.corner_radius = radius;
     w.hovered.expansion = 0.0;
@@ -156,35 +235,105 @@ fn visuals_for(p: Palette, dark: bool) -> egui::Visuals {
 pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::System);
-    for (theme, palette, dark) in [(Theme::Dark, DARK, true), (Theme::Light, LIGHT, false)] {
+    accent(ctx, None);
+    for theme in [Theme::Dark, Theme::Light] {
         ctx.style_mut_of(theme, |style| {
-            style.visuals = visuals_for(palette, dark);
-            style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-            style.spacing.button_padding = Vec2::new(14.0, 7.0);
-            style.spacing.interact_size.y = 30.0;
-            // Slider value boxes share one width so the rails line up.
-            style.spacing.interact_size.x = 76.0;
-            style.spacing.slider_width = 240.0;
-            style.spacing.combo_width = 260.0;
+            style.spacing.item_spacing = Vec2::splat(SPACE_8);
+            style.spacing.button_padding = Vec2::new(SPACE_12, SPACE_8);
+            style.spacing.interact_size = Vec2::new(76.0, CONTROL);
+            style.spacing.slider_width = 224.0;
+            style.spacing.combo_width = 248.0;
             style.text_styles = [
-                (TextStyle::Heading, FontId::new(24.0, semibold())),
-                (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+                (TextStyle::Heading, FontId::new(TITLE, semibold())),
+                (TextStyle::Body, FontId::new(BODY, FontFamily::Proportional)),
                 (
                     TextStyle::Button,
-                    FontId::new(14.0, FontFamily::Proportional),
+                    FontId::new(BODY, FontFamily::Proportional),
                 ),
                 (
                     TextStyle::Small,
-                    FontId::new(12.5, FontFamily::Proportional),
+                    FontId::new(SECONDARY, FontFamily::Proportional),
                 ),
                 (
                     TextStyle::Monospace,
-                    FontId::new(13.0, FontFamily::Monospace),
+                    FontId::new(SECONDARY, FontFamily::Monospace),
                 ),
             ]
             .into();
         });
     }
+}
+
+pub fn toast_frame(p: Palette, tone: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(p.card.lerp_to_gamma(tone, 0.07))
+        .stroke(Stroke::new(1.0, p.border.lerp_to_gamma(tone, 0.40)))
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(margin(SPACE_16))
+        .shadow(egui::Shadow {
+            offset: [0, SPACE_4 as i8],
+            blur: SPACE_16 as u8,
+            spread: 0,
+            color: Color32::from_black_alpha(80),
+        })
+}
+
+pub fn inspect_label(ui: &mut Ui, label: RichText, full: &str) {
+    let response = ui.add(egui::Label::new(label).truncate().sense(Sense::click()));
+    if response.has_focus() && !response.clicked() {
+        egui::Tooltip::for_widget(&response).show(|ui| {
+            ui.label(full);
+        });
+    } else {
+        response.clone().on_hover_text(full);
+    }
+    egui::Popup::from_toggle_button_response(&response).show(|ui| {
+        ui.set_max_width(280.0);
+        ui.label(full);
+    });
+}
+
+pub fn segment(ui: &mut Ui, selected: bool, label: &str) -> Response {
+    let p = palette(ui);
+    let button = egui::Button::selectable(selected, RichText::new(label).color(p.foreground))
+        .corner_radius(CONTROL_RADIUS);
+    let button = if selected {
+        button.fill(p.muted).stroke(Stroke::new(1.0, p.border))
+    } else {
+        button.frame_when_inactive(false)
+    };
+    ui.add(button)
+}
+
+pub fn accent_picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.x = COMPACT;
+        ui.color_edit_button_srgb(rgb)
+            .on_hover_text("Choose an accent colour")
+    })
+    .inner
+}
+
+pub fn two_columns(ui: &mut Ui, show: impl FnOnce(&mut [Ui])) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = SPACE_16;
+        ui.columns(2, |columns| {
+            for column in columns.iter_mut() {
+                column.spacing_mut().item_spacing.x = SPACE_8;
+            }
+            show(columns);
+        });
+    });
+}
+
+pub fn compact<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let spacing = ui.spacing_mut();
+        spacing.interact_size.y = COMPACT;
+        spacing.button_padding.y = SPACE_4;
+        show(ui)
+    })
+    .inner
 }
 
 // ---------------------------------------------------------------------------
@@ -194,11 +343,13 @@ pub fn install(ctx: &egui::Context) {
 /// Page title with a muted description underneath.
 pub fn page_header(ui: &mut Ui, title: &str, description: &str) {
     let p = palette(ui);
-    ui.add_space(10.0);
+    ui.add_space(SPACE_8);
     ui.label(RichText::new(title).heading());
-    ui.add_space(2.0);
+    ui.add_space(SPACE_4);
     ui.label(RichText::new(description).color(p.muted_foreground));
-    ui.add_space(18.0);
+    ui.add_space(SPACE_8);
+    ui.add(egui::Separator::default().spacing(2.0));
+    ui.add_space(SPACE_16);
 }
 
 /// Bordered card with optional title and description.
@@ -212,18 +363,18 @@ pub fn card<R>(
     egui::Frame::new()
         .fill(p.card)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(18))
+        .corner_radius(CornerRadius::same(CARD_RADIUS))
+        .inner_margin(margin(SPACE_16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(title) = title {
-                ui.label(RichText::new(title).family(semibold()).size(15.5));
+                ui.label(RichText::new(title).family(semibold()).size(SECTION));
             }
             if let Some(description) = description {
                 ui.label(RichText::new(description).color(p.muted_foreground).small());
             }
             if title.is_some() || description.is_some() {
-                ui.add_space(12.0);
+                ui.add_space(SPACE_12);
             }
             add(ui)
         })
@@ -261,43 +412,46 @@ pub fn row_sized<R>(
             ui.label(RichText::new(description).color(p.muted_foreground).small());
         }
     };
-    if ui.available_width() < control_width + 162.0 {
-        label(ui);
-        ui.add_space(4.0);
-        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-        return ui
-            .allocate_ui_with_layout(
-                size,
-                egui::Layout::right_to_left(egui::Align::Center),
-                control,
-            )
-            .inner;
-    }
-    ui.horizontal(|ui| {
-        let text_width = ui.available_width() - control_width - 12.0;
-        ui.vertical(|ui| {
-            ui.set_width(text_width);
+    compact(ui, |ui| {
+        if ui.available_width() < control_width + 162.0 {
             label(ui);
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
-            .inner
+            ui.add_space(4.0);
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            return ui
+                .allocate_ui_with_layout(
+                    size,
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    control,
+                )
+                .inner;
+        }
+        ui.horizontal(|ui| {
+            let text_width = ui.available_width() - control_width - 12.0;
+            ui.vertical(|ui| {
+                ui.set_width(text_width);
+                label(ui);
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+                .inner
+        })
+        .inner
     })
-    .inner
 }
 
 pub fn separator(ui: &mut Ui) {
     let p = palette(ui);
-    ui.add_space(6.0);
+    ui.add_space(SPACE_8);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, p.border);
-    ui.add_space(6.0);
+    ui.add_space(SPACE_8);
 }
 
 /// shadcn-style switch. Returns a response that is `changed()` on toggle.
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let p = palette(ui);
-    let size = Vec2::new(40.0, 22.0);
-    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    let size = Vec2::new(40.0, ui.spacing().interact_size.y);
+    let (hit, mut response) = ui.allocate_exact_size(size, Sense::click());
+    let rect = egui::Rect::from_center_size(hit.center(), Vec2::new(size.x, 20.0));
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -376,7 +530,7 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
         )
         .fill(p.primary)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(6)),
+        .corner_radius(CornerRadius::same(CONTROL_RADIUS)),
     )
 }
 
@@ -385,9 +539,9 @@ pub fn outline_button(ui: &mut Ui, text: &str) -> Response {
     let p = palette(ui);
     ui.add(
         egui::Button::new(text)
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(6)),
+            .fill(p.card)
+            .stroke(Stroke::new(1.0, p.control_border))
+            .corner_radius(CornerRadius::same(CONTROL_RADIUS)),
     )
 }
 
@@ -396,9 +550,9 @@ pub fn destructive_button(ui: &mut Ui, text: &str) -> Response {
     let p = palette(ui);
     ui.add(
         egui::Button::new(RichText::new(text).color(p.destructive))
-            .fill(p.background)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(6)),
+            .fill(p.card)
+            .stroke(Stroke::new(1.0, p.control_border))
+            .corner_radius(CornerRadius::same(CONTROL_RADIUS)),
     )
 }
 
@@ -410,8 +564,8 @@ pub fn badge(ui: &mut Ui, color: Color32, text: &str) -> egui::Response {
             p.muted
                 .gamma_multiply(if ui.visuals().dark_mode { 0.6 } else { 1.0 }),
         )
-        .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(10, 3))
+        .corner_radius(CornerRadius::same(PILL_RADIUS))
+        .inner_margin(Margin::symmetric(SPACE_8 as i8, SPACE_4 as i8))
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;

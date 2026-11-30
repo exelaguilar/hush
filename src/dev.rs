@@ -49,6 +49,10 @@ pub fn page() -> Option<String> {
     var("HUSH_PAGE")
 }
 
+pub fn settings_tab() -> Option<String> {
+    var("HUSH_SETTINGS_TAB")
+}
+
 pub fn theme() -> Option<egui::ThemePreference> {
     match var("HUSH_THEME")?.as_str() {
         "light" => Some(egui::ThemePreference::Light),
@@ -57,7 +61,7 @@ pub fn theme() -> Option<egui::ThemePreference> {
     }
 }
 
-/// Window size: 820x600 by default, or `HUSH_SHOT_SIZE` times `HUSH_SHOT_SCALE`.
+/// Window size: 1080x720 by default, or `HUSH_SHOT_SIZE` times `HUSH_SHOT_SCALE`.
 pub fn window_size() -> [f32; 2] {
     let scale = shot_scale().unwrap_or(1.0);
     let [w, h] = var("HUSH_SHOT_SIZE")
@@ -65,6 +69,6 @@ pub fn window_size() -> [f32; 2] {
             let (w, h) = s.split_once('x')?;
             Some([w.parse().ok()?, h.parse().ok()?])
         })
-        .unwrap_or([820.0, 600.0]);
+        .unwrap_or([1080.0, 720.0]);
     [w * scale, h * scale]
 }

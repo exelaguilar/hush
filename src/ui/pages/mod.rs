@@ -3,6 +3,6 @@
 mod about;
 mod microphone;
 mod noise;
-mod settings;
+pub(super) mod settings;
 mod test;
 mod voice;

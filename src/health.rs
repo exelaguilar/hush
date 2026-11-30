@@ -596,10 +596,10 @@ fn probe(enumerator: &IMMDeviceEnumerator, target: &str, cache: &mut ProbeCache)
     cache.refresh();
     let all = cache.endpoints.clone();
     let selected = all.iter().find(|e| e.id.eq_ignore_ascii_case(target));
-    let active: Vec<&endpoints::Endpoint> = all.iter().filter(|e| e.active).collect();
+    let active = || all.iter().filter(|e| e.active);
     probe.endpoint_active = selected.is_some_and(|e| e.active);
     probe.same_name_active = selected.is_some_and(|selected| {
-        active.iter().any(|e| {
+        active().any(|e| {
             endpoints::names_match(&e.name, &selected.name)
                 && selected.container.is_some()
                 && e.container == selected.container
@@ -611,9 +611,12 @@ fn probe(enumerator: &IMMDeviceEnumerator, target: &str, cache: &mut ProbeCache)
 
     let own = std::process::id();
     let mut keys: Vec<u32> = Vec::new();
-    for endpoint in &active {
+    for endpoint in active() {
         let (id, name) = (&endpoint.id, &endpoint.name);
         let here = id.eq_ignore_ascii_case(target);
+        if !here && probe.capture_other.is_some() {
+            continue;
+        }
         let pids = match cache.active_sessions(enumerator, id) {
             Some(pids) => pids,
             None if here => return None,
@@ -634,7 +637,7 @@ fn probe(enumerator: &IMMDeviceEnumerator, target: &str, cache: &mut ProbeCache)
                 }
             }
             keys.extend(pids);
-        } else if probe.capture_other.is_none() {
+        } else {
             let other = pids
                 .into_iter()
                 .filter(|pid| *pid != own)
@@ -915,16 +918,24 @@ fn repair_blocking(kind: ActionKind, allow_uac: bool) -> Outcome {
     } else {
         "repair"
     };
+    let blocked_generation = RepairFile::read_blocked(operation).map_or(0, |r| r.generation);
+    let fresh_report = || {
+        read_repair_file()
+            .filter(|r| r.matches(generation, operation))
+            .or_else(|| {
+                RepairFile::read_blocked(operation)
+                    .filter(|r| r.matches(blocked_generation, operation))
+            })
+    };
     let fail = |message: &str| Outcome {
         success: false,
         message: message.to_string(),
     };
     if run_hidden("schtasks.exe", &["/run", "/tn", task]) {
-        let deadline = Instant::now() + Duration::from_secs(125);
+        let deadline = Instant::now()
+            + Duration::from_secs(hush::windows_setup_paths::SCHEDULED_REPAIR_LIMIT_SECS + 5);
         while Instant::now() < deadline {
-            if let Some(file) =
-                read_repair_file().filter(|report| report.matches(generation, operation))
-            {
+            if let Some(file) = fresh_report() {
                 return Outcome {
                     success: file.succeeded(),
                     message: file.message,
@@ -944,8 +955,7 @@ fn repair_blocking(kind: ActionKind, allow_uac: bool) -> Outcome {
     let message = install_state::run_setup(args)
         .recv()
         .unwrap_or_else(|_| "Not completed.".into());
-    if let Some(report) = read_repair_file().filter(|report| report.matches(generation, operation))
-    {
+    if let Some(report) = fresh_report() {
         Outcome {
             success: report.succeeded(),
             message: report.message,

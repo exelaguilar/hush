@@ -21,46 +21,21 @@ impl HushApp {
                 "No virtual devices and no kernel drivers are installed.",
             );
         });
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_16);
         theme::card(ui, Some("Status"), None, |ui| {
-            let attached = if self.state.attached.is_empty() {
-                "none".to_string()
-            } else {
-                self.state.attached.join(", ")
-            };
-            theme::hint(ui, &format!("Installed on: {attached}"));
-            theme::hint(
-                ui,
-                &format!(
-                    "Audio engine: {}",
-                    if self.state.running {
-                        "processing"
-                    } else {
-                        "idle"
-                    }
-                ),
-            );
-            if let Some(permille) = self.state.cpu_permille {
-                theme::hint(
-                    ui,
-                    &format!(
-                        "Estimated Clean Mic load: {}.{}% of one core",
-                        permille / 10,
-                        permille % 10
-                    ),
-                );
-            }
-            theme::hint(
-                ui,
-                &format!(
-                    "Audio gaps since Windows audio started: {}",
-                    self.state.glitches
-                ),
-            );
-            ui.add_space(4.0);
-            self.diagnostics_button(ui);
+            // Facts on the left, the action in the right-hand strip.
+            ui.horizontal_top(|ui| {
+                let facts_width = (ui.available_width() - 160.0).max(0.0);
+                ui.vertical(|ui| {
+                    ui.set_width(facts_width);
+                    self.status_facts(ui);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    theme::compact(ui, |ui| self.diagnostics_button(ui));
+                });
+            });
         });
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_16);
         theme::card(ui, Some("Help"), None, |ui| {
             let program_dir = std::env::current_exe()
                 .ok()
@@ -70,29 +45,51 @@ impl HushApp {
                 .map(|dir| dir.join("THIRD-PARTY-NOTICES.txt"))
                 .filter(|path| path.exists());
             let repository = env!("CARGO_PKG_REPOSITORY");
-            ui.horizontal(|ui| {
-                if !repository.is_empty() && theme::outline_button(ui, "Report a problem").clicked()
-                {
-                    open_in_shell(&format!("{repository}/issues"));
+            let mut first = true;
+            let mut divider = |ui: &mut egui::Ui| {
+                if !std::mem::take(&mut first) {
+                    theme::separator(ui);
                 }
-                if let Some(notices) = &notices {
+            };
+            if !repository.is_empty() {
+                divider(ui);
+                theme::row_sized(
+                    ui,
+                    "Report a problem",
+                    "Opens the issue tracker on GitHub.",
+                    160.0,
+                    |ui| {
+                        if theme::outline_button(ui, "Report a problem").clicked() {
+                            open_in_shell(&format!("{repository}/issues"));
+                        }
+                    },
+                );
+            }
+            if let Some(notices) = &notices {
+                divider(ui);
+                theme::row(ui, "Licenses", "Third-party notices for this build.", |ui| {
                     if theme::outline_button(ui, "Licenses").clicked() {
                         open_in_shell(&notices.display().to_string());
                     }
-                }
-                // Only offered when the build knows its GitHub repository.
-                if updates::parse_repository(repository).is_some()
-                    && self.jobs.update.is_none()
-                    && theme::outline_button(ui, "Check for updates").clicked()
-                {
-                    self.jobs.update_result = None;
-                    self.jobs.update = updates::check(repository);
-                }
-            });
+                });
+            }
+            // Only offered when the build knows its GitHub repository.
             if updates::parse_repository(repository).is_some() {
-                if self.jobs.update.is_some() {
-                    theme::hint(ui, "Checking\u{2026}");
-                }
+                divider(ui);
+                theme::row_sized(
+                    ui,
+                    "Updates",
+                    "Checks GitHub once when you click. Hush never checks on its own.",
+                    160.0,
+                    |ui| {
+                        if self.jobs.update.is_some() {
+                            theme::hint(ui, "Checking\u{2026}");
+                        } else if theme::outline_button(ui, "Check for updates").clicked() {
+                            self.jobs.update_result = None;
+                            self.jobs.update = updates::check(repository);
+                        }
+                    },
+                );
                 match &self.jobs.update_result {
                     Some(Ok(updates::Outcome::UpToDate)) => {
                         ui.label(
@@ -102,14 +99,10 @@ impl HushApp {
                         );
                     }
                     Some(Ok(updates::Outcome::Available { version, url })) => {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("Hush {version} is available."))
-                                    .small()
-                                    .color(palette(ui).success),
-                            );
-                            if theme::outline_button(ui, "Open release page").clicked() {
-                                open_in_shell(url);
+                        let url = url.clone();
+                        theme::row(ui, &format!("Hush {version} is available"), "", |ui| {
+                            if theme::primary_button(ui, "Open release page").clicked() {
+                                open_in_shell(&url);
                             }
                         });
                     }
@@ -118,15 +111,49 @@ impl HushApp {
                     }
                     None => {}
                 }
-                theme::hint(
-                    ui,
-                    "Checks GitHub once when you click. Hush never checks on its own.",
-                );
             }
+            divider(ui);
             theme::hint(
                 ui,
                 "To uninstall Hush completely, use Windows Settings > Apps > Installed apps.",
             );
         });
+    }
+
+    fn status_facts(&self, ui: &mut egui::Ui) {
+        let attached = if self.state.attached.is_empty() {
+            "none".to_string()
+        } else {
+            self.state.attached.join(", ")
+        };
+        theme::hint(ui, &format!("Installed on: {attached}"));
+        theme::hint(
+            ui,
+            &format!(
+                "Audio engine: {}",
+                if self.state.running {
+                    "processing"
+                } else {
+                    "idle"
+                }
+            ),
+        );
+        if let Some(permille) = self.state.cpu_permille {
+            theme::hint(
+                ui,
+                &format!(
+                    "Estimated Clean Mic load: {}.{}% of one core",
+                    permille / 10,
+                    permille % 10
+                ),
+            );
+        }
+        theme::hint(
+            ui,
+            &format!(
+                "Audio gaps since Windows audio started: {}",
+                self.state.glitches
+            ),
+        );
     }
 }

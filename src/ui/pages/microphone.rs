@@ -22,7 +22,7 @@ impl HushApp {
                 ui,
                 "Microphone",
                 "The physical microphone to clean up.",
-                theme::COMBO_WIDTH + 84.0,
+                theme::COMBO_WIDTH + 196.0,
                 |ui| {
                     if theme::outline_button(ui, "Refresh")
                         .on_hover_text("Rescan microphones")
@@ -30,8 +30,24 @@ impl HushApp {
                     {
                         refresh = true;
                     }
+                    if let Some(name) = self.selected_mic_name() {
+                        if theme::outline_button(ui, "Copy name")
+                            .on_hover_text("Copy the device name")
+                            .clicked()
+                        {
+                            let copied = crate::clipboard::copy(name);
+                            let message = if copied {
+                                "Device name copied."
+                            } else {
+                                "Could not open the clipboard."
+                            };
+                            self.show_notice((message.into(), copied));
+                        }
+                    }
+                    let width = ui.available_width().min(ui.spacing().combo_width);
                     let mut chosen = self.selected_mic.clone();
                     egui::ComboBox::from_id_salt("mic")
+                        .width(width)
                         .selected_text(self.selected_mic_name().unwrap_or("No microphone found"))
                         .truncate()
                         .show_ui(ui, |ui| {
@@ -131,20 +147,8 @@ impl HushApp {
         if refresh {
             self.refresh_mics();
         }
-        if let Some(name) = self.selected_mic_name() {
-            if theme::outline_button(ui, "Copy device name").clicked() {
-                self.setup_clipboard_note = Some(if crate::clipboard::copy(name) {
-                    "Device name copied."
-                } else {
-                    "Could not open the clipboard."
-                });
-            }
-        }
-        if let Some(note) = self.setup_clipboard_note {
-            theme::hint(ui, note);
-        }
         if let Some(warning) = self.level_warning {
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             let p = palette(ui);
             let message = match warning {
                 level_watch::LevelWarning::Clipping => "Your microphone is clipping. Lower its input level in Windows Sound settings (or the mic's own gain) until loud words stay below the top.",
@@ -165,11 +169,11 @@ impl HushApp {
                 });
             });
         }
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_16);
         theme::card(ui, Some("How it works"), None, |ui| {
             theme::hint(
                 ui,
-                "Clean Mic runs inside Windows' own audio engine, so it works in every app, even when this window is closed.",
+                "Clean Mic runs in Windows and keeps working when this window is closed. Apps that request raw capture can bypass it.",
             );
             theme::hint(
                 ui,
@@ -184,7 +188,7 @@ impl HushApp {
             );
         });
         if attached_here && self.state.glitches > 0 {
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             let p = palette(ui);
             theme::card(ui, Some("Audio gaps detected"), None, |ui| {
                 ui.label(

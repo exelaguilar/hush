@@ -1896,6 +1896,7 @@ dependencies = [
  "eframe",
  "hound",
  "hush-apo",
+ "raw-window-handle",
  "rtrb",
  "tray-icon",
  "windows 0.62.2",
@@ -1925,6 +1926,7 @@ dependencies = [
  "brotli",
  "brotli-decompressor",
  "eframe",
+ "windows 0.62.2",
  "winreg",
  "winresource",
 ]

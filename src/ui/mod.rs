@@ -52,7 +52,7 @@ enum Page {
 
 impl Page {
     const MAIN: [Page; 4] = [Page::Microphone, Page::Noise, Page::Voice, Page::Test];
-    const FOOTER: [Page; 2] = [Page::Settings, Page::About];
+    const SECONDARY: [Page; 2] = [Page::Settings, Page::About];
 
     fn label(self) -> &'static str {
         match self {
@@ -139,7 +139,6 @@ pub struct HushApp {
     prefs_error: Option<String>,
     mics: Vec<crate::endpoints::Endpoint>,
     selected_mic: String,
-    setup_clipboard_note: Option<&'static str>,
     state: install_state::InstallState,
     state_checked: Instant,
     synced: Instant,
@@ -150,8 +149,13 @@ pub struct HushApp {
     compare: Option<(settings::CompareLease, Instant, Page)>,
     /// "Reset to defaults" was clicked once; a second click within a few
     /// seconds confirms it.
-    reset_armed: Option<Instant>,
+    reset_open: bool,
+    settings_tab: pages::settings::SettingsTab,
+    accent_input: String,
+    accent_invalid: bool,
+    sidebar_open: Option<bool>,
     logo: Option<egui::TextureHandle>,
+    caption_theme: Option<egui::Theme>,
     /// Developer aid (debug builds): HUSH_SHOT=<file.png> saves a screenshot and exits.
     shot: Option<(std::path::PathBuf, Instant, bool)>,
     ctx: egui::Context,
@@ -162,7 +166,7 @@ pub struct HushApp {
     /// When the tuning snapshot was saved, if there is one.
     snapshot_saved: Option<SystemTime>,
     /// Result line under the tuning / export / import rows (text, success).
-    tuning_message: Option<(String, bool)>,
+    notice: Option<(String, bool, Instant)>,
     mute: mute::Mute,
     health: HealthState,
     /// Last known window position, saved to app.conf when it closes.
@@ -233,17 +237,21 @@ pub fn run(page: Option<String>) -> eframe::Result {
     eframe::run_native(
         "Hush",
         options,
-        Box::new(move |cc| Ok(Box::new(HushApp::new(&cc.egui_ctx, page.as_deref())))),
+        Box::new(move |cc| {
+            let mut app = HushApp::new(&cc.egui_ctx, page.as_deref());
+            app.sync_caption(&cc.egui_ctx, cc);
+            Ok(Box::new(app))
+        }),
     )
 }
 
 impl HushApp {
     pub fn new(ctx: &egui::Context, page: Option<&str>) -> Self {
+        let prefs = prefs::load();
         theme::install(ctx);
+        theme::accent(ctx, prefs.accent);
+        ctx.set_theme(dev::theme().unwrap_or_else(|| prefs.appearance.preference()));
         ctx.add_plugin(crate::clipboard::SystemClipboard);
-        if let Some(preference) = dev::theme() {
-            ctx.set_theme(preference);
-        }
         let wake_ctx = ctx.clone();
         let wake = move || wake_ctx.request_repaint();
         if dev::shot_path().is_none() {
@@ -260,7 +268,11 @@ impl HushApp {
         let mics = crate::endpoints::physical_microphones();
         let selected_mic = default_mic(&state, &mics);
         let mute = mute::Mute::new(&selected_mic, wake);
-        let pending = ipc::take_page_request();
+        let pending = if dev::shot_path().is_none() {
+            ipc::take_page_request()
+        } else {
+            None
+        };
         let page = dev::page()
             .as_deref()
             .or(pending.as_deref())
@@ -274,12 +286,11 @@ impl HushApp {
             settings_mtime: mtime(&settings::settings_path()),
             dirty_since: None,
             save_error: None,
-            prefs: prefs::load(),
+            prefs,
             start_with_windows: prefs::start_with_windows(),
             prefs_error: None,
             mics,
             selected_mic,
-            setup_clipboard_note: None,
             state,
             state_checked: Instant::now(),
             synced: Instant::now() - SYNC_EVERY,
@@ -305,15 +316,23 @@ impl HushApp {
             live: settings::LiveReader::new(),
             live_levels: None,
             compare: None,
-            reset_armed: None,
+            reset_open: false,
+            settings_tab: dev::settings_tab()
+                .as_deref()
+                .and_then(pages::settings::SettingsTab::from_id)
+                .unwrap_or_default(),
+            accent_input: prefs.accent.map_or_else(String::new, prefs::format_accent),
+            accent_invalid: false,
+            sidebar_open: None,
             logo: None,
+            caption_theme: None,
             shot: dev::shot_path().map(|path| (path, Instant::now(), false)),
             ctx: ctx.clone(),
             level_watch: level_watch::LevelWatch::default(),
             level_warning: None,
             diag_copied: None,
             snapshot_saved: settings_io::snapshot_time(),
-            tuning_message: None,
+            notice: None,
             mute,
             health: HealthState {
                 agent: ipc::AgentState::default(),
@@ -560,19 +579,19 @@ impl HushApp {
         if let Some(job) = &self.jobs.file {
             match job.try_recv() {
                 Ok(settings_io::DialogResult::Exported(path)) => {
-                    self.tuning_message = Some((format!("Exported to {}.", path.display()), true));
+                    self.show_notice((format!("Exported to {}.", path.display()), true));
                     self.jobs.file = None;
                 }
                 Ok(settings_io::DialogResult::Imported(imported)) => {
                     self.apply_loaded_settings(imported);
-                    self.tuning_message = Some((
+                    self.show_notice((
                         "Imported. Clean Mic stays as it was (on or off).".into(),
                         true,
                     ));
                     self.jobs.file = None;
                 }
                 Ok(settings_io::DialogResult::Failed(message)) => {
-                    self.tuning_message = Some((message, false));
+                    self.show_notice((message, false));
                     self.jobs.file = None;
                 }
                 // The dialog was cancelled.
@@ -630,15 +649,15 @@ impl HushApp {
             theme::LIGHT
         };
         if !self.attached_here() {
-            (egui::Color32::GRAY, "Not installed")
+            (p.muted_foreground, "Not installed")
         } else if !self.settings.enabled {
-            (egui::Color32::GRAY, "Off")
+            (p.muted_foreground, "Off")
         } else if self.state.degraded {
             (p.warning, "Processing degraded")
         } else if self.state.running {
             (p.success, "Active")
         } else {
-            (p.warning, "Ready (mic idle)")
+            (p.success, "Ready (mic idle)")
         }
     }
 
@@ -689,7 +708,10 @@ impl HushApp {
                 let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
                 let png =
                     crate::notify::encode_png(image.size[0] as u32, image.size[1] as u32, &rgba);
-                let _ = std::fs::write(path, png);
+                if let Err(error) = std::fs::write(&path, png) {
+                    eprintln!("Could not save screenshot to {}: {error}", path.display());
+                    std::process::exit(1);
+                }
                 std::process::exit(0);
             });
         }
@@ -698,7 +720,8 @@ impl HushApp {
 }
 
 impl eframe::App for HushApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.sync_caption(ctx, frame);
         self.developer_screenshot(ctx);
         if instance::SHOW_REQUESTED.swap(false, Ordering::AcqRel) {
             if let Some(page) = ipc::take_page_request().as_deref().and_then(Page::from_id) {
@@ -757,8 +780,8 @@ impl eframe::App for HushApp {
         let busy =
             self.jobs.setup.is_some() || self.jobs.update.is_some() || self.health.repairing();
         // Meters are drawn at 20 fps (the plugin's own update rate), and
-        // only on the pages that show them; elsewhere live audio only moves
-        // the "Talking" badge.
+        // only on the pages that show them. The toolbar status refreshes on
+        // the slower cadence.
         let live = self.live_levels.is_some_and(|l| l.age_ms() < 1500);
         let meters = (live && self.page == Page::Noise)
             || (self
@@ -783,62 +806,89 @@ impl eframe::App for HushApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let p = palette(ui);
+        let sidebar_open = self.sidebar_open.unwrap_or(ui.available_width() >= 600.0);
         egui::Panel::left("nav")
-            .exact_size(190.0)
+            .exact_size(if sidebar_open {
+                theme::SIDEBAR
+            } else {
+                theme::COLLAPSED_SIDEBAR
+            })
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(10, 0)),
+                    .inner_margin(egui::Margin::symmetric(theme::SPACE_12 as i8, 0)),
             )
             .show(ui, |ui| {
-                let rect = ui.max_rect();
-                let x = ui.clip_rect().right() - 0.5;
-                ui.painter().vline(
-                    x,
-                    rect.top() - 100.0..=rect.bottom() + 100.0,
-                    egui::Stroke::new(1.0, p.border),
-                );
-                self.sidebar(ui);
+                theme::compact(ui, |ui| self.sidebar(ui, sidebar_open))
             });
-        egui::Panel::top("header")
-            .frame(
-                egui::Frame::new()
-                    .fill(p.background)
-                    .inner_margin(egui::Margin::symmetric(28, 6)),
-            )
-            .show(ui, |ui| self.header(ui));
+
+        if self.page != Page::Settings {
+            self.reset_open = false;
+        }
         egui::CentralPanel::default()
-            .frame(
+            .frame(egui::Frame::new().fill(p.sidebar))
+            .show(ui, |ui| {
                 egui::Frame::new()
                     .fill(p.background)
-                    .inner_margin(egui::Margin {
-                        left: 28,
-                        right: 28,
-                        top: 8,
-                        bottom: 20,
-                    }),
-            )
-            .show(ui, |ui| {
-                if self.page != Page::Settings {
-                    self.reset_armed = None;
-                }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let width = (ui.available_width() - 14.0).clamp(0.0, 760.0);
-                    ui.set_max_width(width);
-                    match self.page {
-                        Page::Microphone => self.microphone_page(ui),
-                        Page::Noise => self.noise_page(ui),
-                        Page::Voice => self.voice_page(ui),
-                        Page::Test => self.test_page(ui),
-                        Page::Settings => self.settings_page(ui),
-                        Page::About => self.about_page(ui),
-                    }
-                    ui.add_space(8.0);
-                });
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(egui::CornerRadius {
+                        nw: theme::SHEET_RADIUS,
+                        ..egui::CornerRadius::ZERO
+                    })
+                    .show(ui, |ui| {
+                        let padding = theme::page_padding(ui.available_width());
+                        egui::Panel::top("header")
+                            .show_separator_line(true)
+                            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(
+                                padding,
+                                theme::SPACE_8 as i8,
+                            )))
+                            .show(ui, |ui| {
+                                theme::compact(ui, |ui| self.header(ui, sidebar_open))
+                            });
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| {
+                                // Pad the content inside the scroll area so its rail
+                                // stays against the edge of the page at every width.
+                                ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                                    content_margin: egui::Margin {
+                                        left: padding,
+                                        right: padding,
+                                        top: theme::SPACE_8 as i8,
+                                        bottom: theme::SPACE_12 as i8,
+                                    },
+                                    bar_inner_margin: 3.0,
+                                    bar_outer_margin: 3.0,
+                                    ..egui::style::ScrollStyle::solid()
+                                };
+                                egui::ScrollArea::vertical()
+                                    .id_salt(self.page.label())
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(
+                                            ui.available_width().min(theme::MAX_CONTENT),
+                                        );
+                                        match self.page {
+                                            Page::Microphone => self.microphone_page(ui),
+                                            Page::Noise => self.noise_page(ui),
+                                            Page::Voice => self.voice_page(ui),
+                                            Page::Test => self.test_page(ui),
+                                            Page::Settings => self.settings_page(ui),
+                                            Page::About => self.about_page(ui),
+                                        }
+                                    });
+                            });
+                    });
             });
         let ctx = ui.ctx().clone();
         self.recording_toast(&ctx);
+        if self.test_state.saved.is_none() {
+            self.notice_toast(&ctx);
+        }
+        self.reset_dialog(&ctx);
     }
 }
 

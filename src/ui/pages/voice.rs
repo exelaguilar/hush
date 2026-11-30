@@ -33,7 +33,7 @@ impl HushApp {
                                 1.0,
                                 if selected { p.primary } else { p.border },
                             ))
-                            .corner_radius(6);
+                            .corner_radius(theme::CONTROL_RADIUS);
                             if ui.add(button).clicked() && !selected {
                                 preset.apply(&mut self.settings);
                                 changed = true;
@@ -42,7 +42,7 @@ impl HushApp {
                     });
                 },
             );
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             theme::card(ui, Some("Equalizer"), None, |ui| {
                 let mut eq_changed = false;
                 theme::row_sized(
@@ -121,7 +121,7 @@ impl HushApp {
                     changed = true;
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             theme::card(ui, Some("Level"), None, |ui| {
                 theme::row(
                     ui,

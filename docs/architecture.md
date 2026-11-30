@@ -4,7 +4,7 @@
 
 | File | Role |
 | --- | --- |
-| `hush_apo.dll` (`apo/`) | The audio plugin. Windows' audio engine (`audiodg.exe`) loads it on one microphone and runs every captured buffer through it. |
+| `hush_apo.dll` (`apo/`) | The audio plugin. Windows' audio engine (`audiodg.exe`) processes capture streams that use the effect on the attached endpoint. |
 | `hush.exe` (`src/`) | The app, in two processes: the tray agent (always running, no window) and the window (`hush.exe --window`, only while open). It never processes audio for other apps. |
 | `hush-setup.exe` (`src/bin/hush-setup.rs`) | Installs and removes the plugin on a microphone, reports status. |
 | `Hush-Setup-<version>.exe` (`installer/`) | Wizard that embeds the three files above. Built by `package.ps1`. |
@@ -28,12 +28,11 @@ The app and plugin share settings under `%ProgramData%\Hush` and engine status u
 ## Two processes
 
 `hush.exe` runs as a **tray agent**: tray icon, microphone health watch and
-repairs, mute hotkey and notifications. It never creates a window, so it
-never loads a graphics driver and stays at a few MB. Opening Hush starts
+repairs, mute hotkey and notifications. It has no main window, so it
+never loads an OpenGL driver and stays at a few MB. Opening Hush starts
 `hush.exe --window`, which draws the UI with egui/OpenGL and exits when
-closed. On a typical PC the OpenGL driver alone costs 100 MB or more, and it
-stays loaded for the life of the process even after the window closes,
-which is why the window is a separate process and not just a hidden one.
+closed. The separate process releases window and OpenGL resources on exit.
+Keeping the window hidden inside the tray process would retain those resources.
 
 The two share `mic.conf` and `%APPDATA%\Hush\app.conf` and each picks up
 the other's writes (by modification time). On top of that (`ipc.rs`):
@@ -82,8 +81,9 @@ least once a second.
   Hush's FX value on it; `IAudioSessionManager2`: is an app capturing, and
   from which microphone). The registry scan and each endpoint's session
   manager are cached and redone on a device event, or every 5 s as a safety
-  net, so a steady state costs one session enumeration per microphone. `Monitor` is the pure decision logic: input
-  snapshot and time in, health state, repair action and notification out.
+  net. Each probe enumerates the watched microphone's sessions and looks for
+  one other device with an active app. `Monitor` maps the snapshot and time to a
+  health state, a repair action and a notification.
   Automatic repairs are limited to one per 2 minutes and 3 per 30 minutes,
   and never start while "Hold to hear original" is pressed. A short lease
   tied to the window process expires automatically if the window stops responding.
@@ -119,9 +119,9 @@ least once a second.
 (`repair --restart-audio --quiet --scheduled`). A standard user may start them. The app
 runs the local `schtasks.exe /run /tn <task>` and waits for a newer generation
 for that operation in the protected registry report. The commands are fixed
-and run on demand. A machine lock serializes privileged mutations; each run
-waits up to 45 s for it, and a repair that still cannot take it records an
-error result, so the app gets an answer instead of timing out. If an
+and run on demand. Each privileged setup operation waits up to 45 s for the
+machine lock. A repair that cannot start publishes a separate blocked result.
+New tasks have a three-minute limit to leave time for audio recovery. If an
 on-demand task is unavailable, the app falls back to the
 normal elevated `hush-setup.exe repair` (a UAC prompt), and only when the
 user clicked **Fix now**. Automatic repairs never show a UAC prompt.
@@ -137,8 +137,9 @@ back to every channel.
    samples through wait-free ring buffers. Other sample rates are converted
    with 10 ms FFT blocks, or bounded sinc blocks when a 10 ms block would
    contain a fractional sample. If the model fails to load, the worker
-   cannot start, or the worker panics, audio falls back to the input. A
-   watchdog also latches to input after 400 ms of continuous underruns.
+   cannot start, or the worker panics, the denoiser falls back to its input
+   and the rest of the chain continues. A watchdog also latches to denoiser
+   input after 400 ms of continuous underruns.
    While the model loads (about 150 ms), the stream outputs silence; input
    queued during the load is dropped rather than played back fast.
    - Strength 0–100% maps to a removal limit of 6–30 dB.
@@ -183,8 +184,8 @@ limiter delays, so it can differ from the reported estimate.
 - copies `hush_apo.dll` to `%ProgramFiles%\Hush`;
 - registers the COM class and APO entry under `HKLM\SOFTWARE\Classes`;
 - adds the CLSID and processing mode to the microphone's `FxProperties`
-  endpoint-effect (EFX) slot, but only if those values are empty. Another
-  product's effect is never replaced;
+  endpoint-effect (EFX) slot after checking that the values are empty or
+  already match Hush's values;
 - creates `%ProgramData%\Hush` for user tuning, with read access for the
   audio engine, and `%ProgramData%\HushRuntime` for engine output, with
   read-only user access and write access for the restricted audio service;
@@ -193,8 +194,8 @@ limiter delays, so it can differ from the reported estimate.
 
 `uninstall` identifies Hush-owned slots by their live CLSID and removes the
 matching mode value with the slot. Setup stores its repair intent in HKLM. When
-Setup switches microphones, it attaches by endpoint ID and rolls back
-endpoint writes if switching or saving the record fails. The installer
+Setup switches microphones, it attaches by endpoint ID and attempts to
+roll back its endpoint writes if switching or saving the record fails. The installer
 registers the *Installed apps* entry before
 attaching to the microphone. If attaching fails, Hush is still installed and
 removable, and the app can retry from its Microphone page.

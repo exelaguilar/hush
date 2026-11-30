@@ -69,9 +69,16 @@ pub fn ensure_plain_dir(path: &Path) -> io::Result<()> {
 }
 
 /// How long Setup, the installer and the SYSTEM repair tasks wait for another
-/// privileged run to finish. A scheduled repair must still fit in its
-/// 2-minute task limit after waiting.
+/// privileged run to finish.
 pub const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
+const AUDIO_SERVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Leave time to restart both services even after waiting for setup and both
+/// stop operations, plus 55 seconds for endpoint work and startup overhead.
+#[allow(dead_code)] // The installer shares this module without scheduling repairs.
+pub const SCHEDULED_REPAIR_LIMIT_SECS: u64 =
+    SETUP_LOCK_WAIT.as_secs() + 4 * AUDIO_SERVICE_WAIT.as_secs() + 55;
 
 pub fn setup_lock_path() -> io::Result<PathBuf> {
     Ok(program_files()?.join(".hush-setup.lock"))
@@ -240,6 +247,7 @@ pub fn system_tool(executable: &str) -> io::Result<Command> {
 }
 
 pub fn stop_installed_app(executable: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
     let name = executable
         .file_stem()
         .ok_or_else(|| io::Error::other("invalid app path"))?;
@@ -248,6 +256,7 @@ pub fn stop_installed_app(executable: &Path) -> io::Result<()> {
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("HUSH_PROCESS_NAME", name)
         .env("HUSH_INSTALLED_EXE", executable)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .status()?;
     if status.success() {
         Ok(())
@@ -320,7 +329,7 @@ pub fn audio_services(start: bool) -> io::Result<()> {
             )
         })?;
         let mut status = Status::default();
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + AUDIO_SERVICE_WAIT;
         let wanted = if start { RUNNING } else { STOPPED };
         let mut requested = false;
         loop {

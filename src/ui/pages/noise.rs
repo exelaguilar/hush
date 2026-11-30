@@ -12,12 +12,15 @@ impl HushApp {
         theme::card(
             ui,
             Some("Live"),
-            Some("What another app (Discord, a game) is receiving right now. Hush itself never records you."),
-            |ui| {
-            match live {
+            Some("Live input and output levels for the Clean Mic effect."),
+            |ui| match live {
                 None => theme::hint(
                     ui,
-                    if self.health.agent.apps.is_empty() { "No live levels. Open Mic Test or start capture in another app." } else { "An app is using the microphone. Clean Mic has no live levels for it yet." },
+                    if self.health.agent.apps.is_empty() {
+                        "No live levels. Open Mic Test or start capture in another app."
+                    } else {
+                        "An app is using the microphone. Clean Mic has no live levels for it yet."
+                    },
                 ),
                 Some(levels) => {
                     let meter = |ui: &mut egui::Ui, label: &str, value: f32| {
@@ -44,12 +47,12 @@ impl HushApp {
                     };
                     meter(ui, "Your mic (raw)", levels.input);
                     meter(ui, "What others hear", levels.output);
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_4);
                     ui.horizontal(|ui| {
                         let (color, text) = if levels.voice {
                             (p.success, "Speaking: passing your voice")
                         } else {
-                            (egui::Color32::GRAY, "Quiet: others hear silence")
+                            (p.muted_foreground, "Quiet: others hear silence")
                         };
                         theme::badge(ui, color, text);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -57,9 +60,9 @@ impl HushApp {
                         });
                     });
                 }
-            }
-        });
-        ui.add_space(12.0);
+            },
+        );
+        ui.add_space(theme::SPACE_16);
     }
 
     pub(in crate::ui) fn noise_page(&mut self, ui: &mut egui::Ui) {
@@ -98,7 +101,7 @@ impl HushApp {
                     );
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             ui.add_enabled_ui(self.settings.noise_suppression, |ui| {
                 theme::card(ui, Some("Voice gate"), Some("Closes the mic when you are not talking. Short sounds like key clicks never open it."), |ui| {
                     theme::row(ui, "Enabled", "", |ui| {

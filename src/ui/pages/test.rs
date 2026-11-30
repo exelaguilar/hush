@@ -24,10 +24,10 @@ impl HushApp {
                     "Opens the selected microphone in shared mode.",
                     |ui| {
                         if ui
-                            .add_enabled(
-                                !self.selected_mic.is_empty(),
-                                egui::Button::new("Start test"),
-                            )
+                            .add_enabled_ui(!self.selected_mic.is_empty(), |ui| {
+                                theme::primary_button(ui, "Start test")
+                            })
+                            .inner
                             .clicked()
                         {
                             self.start_test();
@@ -96,7 +96,7 @@ impl HushApp {
                     "Level after Clean Mic. Silence between words is normal.",
                 );
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             theme::card(ui, Some("Compare"), None, |ui| {
                 theme::row(
                     ui,
@@ -105,7 +105,7 @@ impl HushApp {
                     |ui| self.compare_button(ui),
                 );
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
         }
         let mut stop = false;
         let mut saved = None;
@@ -153,7 +153,7 @@ impl HushApp {
                             } else if ui
                                 .add_enabled(
                                     test.has_recording(),
-                                    egui::Button::new("Play").corner_radius(6),
+                                    egui::Button::new("Play").corner_radius(theme::CONTROL_RADIUS),
                                 )
                                 .clicked()
                             {
@@ -174,7 +174,7 @@ impl HushApp {
                     },
                 );
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_16);
             ui.horizontal(|ui| {
                 if running && theme::outline_button(ui, "Stop test").clicked() {
                     stop = true;

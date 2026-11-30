@@ -213,12 +213,23 @@ mod windows_main {
         Ok(program_files()?.join("Hush"))
     }
 
-    fn setup_guard() -> Result<fs::File> {
+    fn setup_guard(scheduled: bool) -> Result<fs::File> {
+        use super::windows_setup_paths::{ensure_plain_dir, ensure_protected, setup_lock};
+        let guard = setup_lock().context("Another Hush setup or repair is running")?;
         let dir = program_dir()?;
-        fs::create_dir_all(&dir)?;
-        super::windows_setup_paths::ensure_plain_dir(&dir)?;
-        super::windows_setup_paths::ensure_protected(&dir, true)?;
-        super::windows_setup_paths::setup_lock().context("Another Hush setup or repair is running")
+        if !scheduled {
+            fs::create_dir_all(&dir)?;
+        }
+        ensure_plain_dir(&dir)?;
+        ensure_protected(&dir, true)?;
+        if scheduled {
+            if !is_installed_copy() {
+                bail!("Scheduled repair must run from the installed Hush folder");
+            }
+            ensure_protected(&dir.join(SETUP_EXE), true)?;
+            ensure_protected(&dir.join(DLL_NAME), true)?;
+        }
+        Ok(guard)
     }
 
     fn audio_service(out: &Out, start: bool) -> Result<()> {
@@ -273,11 +284,18 @@ mod windows_main {
         Ok(())
     }
 
-    fn unregister_com() {
-        let _ = hklm().delete_subkey_all(format!(r"SOFTWARE\Classes\CLSID\{CLSID_STRING}"));
-        let _ = hklm().delete_subkey_all(format!(
-            r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{CLSID_STRING}"
-        ));
+    fn unregister_com() -> Result<()> {
+        for key in [
+            format!(r"SOFTWARE\Classes\CLSID\{CLSID_STRING}"),
+            format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{CLSID_STRING}"),
+        ] {
+            if let Err(error) = hklm().delete_subkey_all(&key) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error).with_context(|| format!("removing {key}"));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// One FX value this tool created. `label` (the endpoint's friendly name
@@ -767,7 +785,7 @@ mod windows_main {
         }
         with_audio_restart(out, restart, || {
             apply_fx(&changes, || Ok(()))?;
-            unregister_com();
+            unregister_com()?;
             out.line("  unregistered COM class");
             let dir = program_dir()?;
             let dll = dir.join(DLL_NAME);
@@ -786,6 +804,9 @@ mod windows_main {
         delete_repair_tasks(out);
         write_record("")?;
         let _ = machine_state::delete(REPAIR_REPORT);
+        for (_, key) in hush::repair_report::BLOCKED_REPORTS {
+            let _ = machine_state::delete(key);
+        }
         if purge {
             let data_dir = super::windows_setup_paths::program_data()?.join("Hush");
             if data_dir.exists() {
@@ -1206,14 +1227,16 @@ mod windows_main {
         let list = endpoints(Flow::Capture)?;
         let snap: Vec<Snap> = list
             .iter()
-            .map(|e| Snap {
-                id: e.id.clone(),
-                name: e.name.clone(),
-                active: e.active,
-                has_hush: e.active && effect(e) == Effect::Ready,
-                effect_conflict: e.active
-                    && matches!(effect(e), Effect::Conflict | Effect::Foreign),
-                container: e.container.clone(),
+            .map(|e| {
+                let state = e.active.then(|| effect(e));
+                Snap {
+                    id: e.id.clone(),
+                    name: e.name.clone(),
+                    active: e.active,
+                    has_hush: state == Some(Effect::Ready),
+                    effect_conflict: matches!(state, Some(Effect::Conflict | Effect::Foreign)),
+                    container: e.container.clone(),
+                }
             })
             .collect();
         let steps = plan_repair(&recorded_mics(), &snap);
@@ -1288,17 +1311,25 @@ mod windows_main {
         }
     }
 
-    /// Publishes a failed repair so the waiting app gets an answer instead of
-    /// timing out. Also used when the run could not start (setup lock busy).
-    fn record_repair_error(generation: u64, restart_audio: bool, error: &anyhow::Error) {
-        let _ = write_repair_file(&RepairReport {
+    fn repair_error(generation: u64, operation: &str, error: &anyhow::Error) -> RepairReport {
+        RepairReport {
             generation,
-            operation: repair_operation(restart_audio).into(),
+            operation: operation.into(),
             time_unix: now_unix(),
             result: "error".into(),
             message: format!("Repair failed: {error:#}"),
             endpoint: String::new(),
-        });
+        }
+    }
+
+    // A run that could not begin must not overwrite a completed repair.
+    fn record_blocked_repair(restart_audio: bool, error: &anyhow::Error) -> Result<()> {
+        let operation = repair_operation(restart_audio);
+        let key = RepairReport::blocked_key(operation).context("unknown repair operation")?;
+        let generation = RepairReport::read_blocked(operation)
+            .map_or(1, |report| report.generation.saturating_add(1));
+        machine_state::write(key, &repair_error(generation, operation, error).render())
+            .context("saving the blocked repair result")
     }
 
     fn repair(out: &Out, restart_audio: bool, scheduled: bool) -> Result<()> {
@@ -1313,8 +1344,11 @@ mod windows_main {
                 Ok(())
             }
             Err(error) => {
-                record_repair_error(generation, restart_audio, &error);
-                Err(error)
+                let report = repair_error(generation, repair_operation(restart_audio), &error);
+                match write_repair_file(&report) {
+                    Ok(()) => Err(error),
+                    Err(write) => Err(error.context(format!("{write:#}"))),
+                }
             }
         }
     }
@@ -1361,7 +1395,7 @@ mod windows_main {
     <Hidden>true</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT{limit}S</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
@@ -1373,6 +1407,7 @@ mod windows_main {
 </Task>
 "#,
             sddl = TASK_SDDL,
+            limit = super::windows_setup_paths::SCHEDULED_REPAIR_LIMIT_SECS,
             exe = xml_escape(exe),
             arguments = xml_escape(arguments)
         )
@@ -1587,6 +1622,13 @@ mod windows_main {
         }
     }
 
+    fn needs_elevation(elevated: bool, scheduled: bool) -> Result<bool> {
+        if scheduled && !elevated {
+            bail!("Scheduled repair requires an elevated token");
+        }
+        Ok(!elevated)
+    }
+
     pub fn run() -> Result<()> {
         let args: Vec<String> = std::env::args_os()
             .skip(1)
@@ -1605,20 +1647,19 @@ mod windows_main {
             command,
             "install" | "uninstall" | "uninstall-app" | "repair" | "create-repair-tasks"
         );
-        if needs_admin && !is_admin() {
+        let scheduled = command == "repair" && has("--scheduled");
+        if needs_admin && needs_elevation(is_admin(), scheduled)? {
             let forwarded: Vec<String> = args.iter().filter(|a| !a.is_empty()).cloned().collect();
             return relaunch_elevated(&forwarded);
         }
         let _guard = if needs_admin {
-            match setup_guard() {
+            match setup_guard(scheduled) {
                 Ok(guard) => Some(guard),
                 Err(error) => {
                     if command == "repair" {
-                        record_repair_error(
-                            next_repair_generation(),
-                            has("--restart-audio"),
-                            &error,
-                        );
+                        if let Err(write) = record_blocked_repair(has("--restart-audio"), &error) {
+                            return Err(error.context(format!("{write:#}")));
+                        }
                     }
                     return Err(error);
                 }
@@ -1641,7 +1682,7 @@ mod windows_main {
                 };
                 install(&out, &mic, &slot, restart, has("--replace-mic"), position)
             }
-            "repair" => repair(&out, has("--restart-audio"), has("--scheduled")),
+            "repair" => repair(&out, has("--restart-audio"), scheduled),
             "repair-task-status" => {
                 repair_task_status();
                 Ok(())
@@ -1687,6 +1728,13 @@ mod windows_main {
                 effect_conflict: false,
                 container: matches!(id, "old" | "new" | "n2").then(|| "same-usb-device".into()),
             }
+        }
+
+        #[test]
+        fn scheduled_repair_never_requests_elevation() {
+            assert!(needs_elevation(false, true).is_err());
+            assert!(!needs_elevation(true, true).unwrap());
+            assert!(needs_elevation(false, false).unwrap());
         }
 
         #[test]
@@ -1830,7 +1878,7 @@ mod windows_main {
                 "<Triggers />",
                 "<AllowStartOnDemand>true</AllowStartOnDemand>",
                 "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-                "<ExecutionTimeLimit>PT2M</ExecutionTimeLimit>",
+                "<ExecutionTimeLimit>PT180S</ExecutionTimeLimit>",
                 "<Hidden>true</Hidden>",
                 r#"<Command>"C:\Program Files\Hush\hush-setup.exe"</Command>"#,
                 "<Arguments>repair --restart-audio --quiet --scheduled</Arguments>",
