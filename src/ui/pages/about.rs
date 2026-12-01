@@ -67,11 +67,16 @@ impl HushApp {
             }
             if let Some(notices) = &notices {
                 divider(ui);
-                theme::row(ui, "Licenses", "Third-party notices for this build.", |ui| {
-                    if theme::outline_button(ui, "Licenses").clicked() {
-                        open_in_shell(&notices.display().to_string());
-                    }
-                });
+                theme::row(
+                    ui,
+                    "Licenses",
+                    "Third-party notices for this build.",
+                    |ui| {
+                        if theme::outline_button(ui, "Licenses").clicked() {
+                            open_in_shell(&notices.display().to_string());
+                        }
+                    },
+                );
             }
             // Only offered when the build knows its GitHub repository.
             if updates::parse_repository(repository).is_some() {

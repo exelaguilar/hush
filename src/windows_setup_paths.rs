@@ -74,8 +74,9 @@ pub const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(
 
 const AUDIO_SERVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Leave time to restart both services even after waiting for setup and both
-/// stop operations, plus 55 seconds for endpoint work and startup overhead.
+/// Leave time for setup's lock wait, one audio stop and one audio start
+/// (each at most `2 * AUDIO_SERVICE_WAIT`), plus 55 seconds for endpoint work
+/// and startup overhead.
 #[allow(dead_code)] // The installer shares this module without scheduling repairs.
 pub const SCHEDULED_REPAIR_LIMIT_SECS: u64 =
     SETUP_LOCK_WAIT.as_secs() + 4 * AUDIO_SERVICE_WAIT.as_secs() + 55;
@@ -267,6 +268,43 @@ pub fn stop_installed_app(executable: &Path) -> io::Result<()> {
     }
 }
 
+/// The service every Windows audio service depends on.
+const ENDPOINT_BUILDER: &str = "AudioEndpointBuilder";
+const WINDOWS_AUDIO: &str = "Audiosrv";
+
+/// Services that `audio_services(false)` stopped in this process, in stop
+/// order. Kept even when a later stop fails, so the restart that follows
+/// brings back everything that was stopped.
+static STOPPED_SERVICES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Stop order: every running dependent of AudioEndpointBuilder as Windows
+/// reports them (dependents of dependents first), then the endpoint builder.
+fn stop_order(running_dependents: Vec<String>) -> Vec<String> {
+    let mut order: Vec<String> = running_dependents
+        .into_iter()
+        .filter(|name| !name.eq_ignore_ascii_case(ENDPOINT_BUILDER))
+        .collect();
+    order.push(ENDPOINT_BUILDER.into());
+    order
+}
+
+/// Start order: the endpoint builder and Windows Audio first (always), then
+/// the other services that were stopped, in reverse stop order.
+fn start_order(stopped: &[String]) -> Vec<String> {
+    let mut order = vec![ENDPOINT_BUILDER.to_string(), WINDOWS_AUDIO.to_string()];
+    for name in stopped.iter().rev() {
+        if !order.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            order.push(name.clone());
+        }
+    }
+    order
+}
+
+/// Stops (`false`) or starts (`true`) Windows Audio and AudioEndpointBuilder.
+/// Stopping first stops every running service that depends on the endpoint
+/// builder (Windows refuses otherwise, error 1051), like `net stop /y`.
+/// Starting brings those services back. Each call waits at most twice
+/// `AUDIO_SERVICE_WAIT` in total.
 pub fn audio_services(start: bool) -> io::Result<()> {
     use std::{
         os::windows::ffi::OsStrExt,
@@ -284,6 +322,12 @@ pub fn audio_services(start: bool) -> io::Result<()> {
         checkpoint: u32,
         wait_hint: u32,
     }
+    #[repr(C)]
+    struct EnumStatus {
+        name: *const u16,
+        display_name: *const u16,
+        status: Status,
+    }
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn OpenSCManagerW(machine: *const u16, database: *const u16, rights: u32) -> isize;
@@ -291,6 +335,14 @@ pub fn audio_services(start: bool) -> io::Result<()> {
         fn QueryServiceStatus(service: isize, status: *mut Status) -> i32;
         fn ControlService(service: isize, command: u32, status: *mut Status) -> i32;
         fn StartServiceW(service: isize, argc: u32, argv: *const *const u16) -> i32;
+        fn EnumDependentServicesW(
+            service: isize,
+            state: u32,
+            services: *mut EnumStatus,
+            size: u32,
+            needed: *mut u32,
+            returned: *mut u32,
+        ) -> i32;
         fn CloseServiceHandle(handle: isize) -> i32;
     }
     struct Service(isize);
@@ -306,38 +358,49 @@ pub fn audio_services(start: bool) -> io::Result<()> {
             Ok(Service(raw))
         }
     }
+    fn wide(text: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(text)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    }
+    fn from_wide(text: *const u16) -> String {
+        let mut len = 0;
+        // SAFETY: the SCM returns NUL-terminated names inside the buffer.
+        while unsafe { *text.add(len) } != 0 {
+            len += 1;
+        }
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) })
+    }
+    const QUERY_STATUS: u32 = 0x0004;
+    const ENUMERATE_DEPENDENTS: u32 = 0x0008;
+    const SERVICE_START: u32 = 0x0010;
+    const SERVICE_STOP: u32 = 0x0020;
+    const ACTIVE: u32 = 0x0001;
     const STOPPED: u32 = 1;
     const START_PENDING: u32 = 2;
     const STOP_PENDING: u32 = 3;
     const RUNNING: u32 = 4;
+    const MORE_DATA: i32 = 234;
+    const ALREADY_RUNNING: i32 = 1056;
+    const NOT_ACTIVE: i32 = 1062;
+
     let manager = handle(unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), 1) })?;
-    let names = if start {
-        ["AudioEndpointBuilder", "Audiosrv"]
-    } else {
-        ["Audiosrv", "AudioEndpointBuilder"]
+    let open = |name: &str, rights: u32| {
+        let name = wide(name);
+        handle(unsafe { OpenServiceW(manager.0, name.as_ptr(), rights) })
     };
-    for name in names {
-        let wide: Vec<_> = std::ffi::OsStr::new(name)
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        let service = handle(unsafe {
-            OpenServiceW(
-                manager.0,
-                wide.as_ptr(),
-                0x0004 | if start { 0x0010 } else { 0x0020 },
-            )
-        })?;
-        let mut status = Status::default();
-        let deadline = Instant::now() + AUDIO_SERVICE_WAIT;
+    // Sends the start or stop request and waits for the final state.
+    let change = |name: &str, service: &Service, deadline: Instant| -> io::Result<()> {
         let wanted = if start { RUNNING } else { STOPPED };
+        let mut status = Status::default();
         let mut requested = false;
         loop {
             if unsafe { QueryServiceStatus(service.0, &mut status) } == 0 {
                 return Err(io::Error::last_os_error());
             }
             if status.state == wanted {
-                break;
+                return Ok(());
             }
             if !requested && !matches!(status.state, START_PENDING | STOP_PENDING) {
                 let ok = if start {
@@ -349,7 +412,7 @@ pub fn audio_services(start: bool) -> io::Result<()> {
                     let error = io::Error::last_os_error();
                     if !matches!(
                         (start, error.raw_os_error()),
-                        (true, Some(1056)) | (false, Some(1062))
+                        (true, Some(ALREADY_RUNNING)) | (false, Some(NOT_ACTIVE))
                     ) {
                         return Err(io::Error::other(format!("{name}: {error}")));
                     }
@@ -363,6 +426,79 @@ pub fn audio_services(start: bool) -> io::Result<()> {
                 ));
             }
             thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let deadline = Instant::now() + 2 * AUDIO_SERVICE_WAIT;
+    let mut stopped = STOPPED_SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+
+    if !start {
+        let builder = open(ENDPOINT_BUILDER, QUERY_STATUS | ENUMERATE_DEPENDENTS)?;
+        let mut needed = 0u32;
+        let mut count = 0u32;
+        let mut buffer: Vec<u64> = Vec::new();
+        loop {
+            let size = (buffer.len() * 8) as u32;
+            let ok = unsafe {
+                EnumDependentServicesW(
+                    builder.0,
+                    ACTIVE,
+                    buffer.as_mut_ptr().cast(),
+                    size,
+                    &mut needed,
+                    &mut count,
+                )
+            };
+            if ok != 0 {
+                break;
+            }
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(MORE_DATA) || needed as usize <= buffer.len() * 8 {
+                return Err(io::Error::other(format!(
+                    "listing services that use {ENDPOINT_BUILDER}: {error}"
+                )));
+            }
+            buffer = vec![0; (needed as usize).div_ceil(8)];
+        }
+        let entries: &[EnumStatus] = if count == 0 {
+            &[]
+        } else {
+            // SAFETY: the SCM wrote `count` entries at the start of `buffer`.
+            unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), count as usize) }
+        };
+        let dependents = entries.iter().map(|e| from_wide(e.name)).collect();
+        drop(builder);
+        for name in stop_order(dependents) {
+            let service = open(&name, QUERY_STATUS | SERVICE_STOP)
+                .map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+            // Recorded before waiting, so a failed stop is still restarted.
+            if !stopped
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&name))
+            {
+                stopped.push(name.clone());
+            }
+            change(&name, &service, deadline)?;
+        }
+        return Ok(());
+    }
+
+    let others = std::mem::take(&mut *stopped);
+    drop(stopped);
+    for name in start_order(&others) {
+        let required =
+            name.eq_ignore_ascii_case(ENDPOINT_BUILDER) || name.eq_ignore_ascii_case(WINDOWS_AUDIO);
+        let service = match open(&name, QUERY_STATUS | SERVICE_START) {
+            Ok(service) => service,
+            Err(error) if required => return Err(io::Error::other(format!("{name}: {error}"))),
+            Err(_) => continue,
+        };
+        if required {
+            change(&name, &service, deadline)?;
+        } else {
+            // Other audio services (MIDI, vendor services) are asked to start
+            // but not waited on: many are trigger-started and stop again
+            // when idle, and audio works without them.
+            let _ = unsafe { StartServiceW(service.0, 0, std::ptr::null()) };
         }
     }
     Ok(())
@@ -389,8 +525,52 @@ pub fn replace_file(
 
 #[cfg(test)]
 mod tests {
-    use super::lock_file;
+    use super::{lock_file, start_order, stop_order};
     use std::time::Duration;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn dependents_stop_before_the_endpoint_builder() {
+        // Windows lists dependents of dependents first (stop order).
+        let order = stop_order(names(&["RtkAudioUniversalService", "Audiosrv", "midisrv"]));
+        assert_eq!(
+            order,
+            names(&[
+                "RtkAudioUniversalService",
+                "Audiosrv",
+                "midisrv",
+                "AudioEndpointBuilder"
+            ])
+        );
+        assert_eq!(stop_order(Vec::new()), names(&["AudioEndpointBuilder"]));
+    }
+
+    #[test]
+    fn audio_starts_first_then_stopped_dependents_come_back() {
+        let stopped = names(&[
+            "RtkAudioUniversalService",
+            "Audiosrv",
+            "midisrv",
+            "AudioEndpointBuilder",
+        ]);
+        assert_eq!(
+            start_order(&stopped),
+            names(&[
+                "AudioEndpointBuilder",
+                "Audiosrv",
+                "midisrv",
+                "RtkAudioUniversalService"
+            ])
+        );
+        // A start without a recorded stop still starts Windows Audio.
+        assert_eq!(
+            start_order(&[]),
+            names(&["AudioEndpointBuilder", "Audiosrv"])
+        );
+    }
 
     #[test]
     fn setup_lock_waits_for_the_current_holder() {

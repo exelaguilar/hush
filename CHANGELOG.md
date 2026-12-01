@@ -30,6 +30,9 @@
   fails, and the installer writes a log to `%ProgramFiles%\Hush\install.log`.
 - Uninstalling from *Installed apps* waits for removal and shows the
   result. Setup attempts to remove its lock file during uninstall.
+- Setup and repairs that restart Windows audio first stop the services that
+  depend on it (such as the Windows MIDI Service) and start them again
+  afterwards. Before, they failed with *os error 1051* when one was running.
 
 **Behind the scenes**
 - Releases check the sound byte for byte against 1.2.0, verify that the

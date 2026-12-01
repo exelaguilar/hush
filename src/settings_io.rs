@@ -11,6 +11,7 @@ use std::{
     sync::mpsc,
     time::SystemTime,
 };
+use windows::core::Interface;
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -25,7 +26,6 @@ use windows::{
         },
     },
 };
-use windows::core::Interface;
 
 const MAX_IMPORT_BYTES: u64 = 64 * 1024;
 
@@ -124,7 +124,10 @@ enum Kind {
     Import,
 }
 
-pub fn export(current: MicSettings, wake: impl Fn() + Send + 'static) -> mpsc::Receiver<DialogResult> {
+pub fn export(
+    current: MicSettings,
+    wake: impl Fn() + Send + 'static,
+) -> mpsc::Receiver<DialogResult> {
     run_dialog(Kind::Export, Some(current), wake)
 }
 
@@ -172,7 +175,9 @@ fn run_dialog(
             }
         });
     if spawned.is_err() {
-        let _ = sender.send(DialogResult::Failed("Could not open the file dialog.".into()));
+        let _ = sender.send(DialogResult::Failed(
+            "Could not open the file dialog.".into(),
+        ));
     }
     receiver
 }
@@ -216,11 +221,12 @@ fn pick(kind: Kind) -> Result<Option<PathBuf>, String> {
     unsafe {
         dialog.SetFileTypes(&filter).map_err(failed)?;
         dialog.SetDefaultExtension(w!("conf")).map_err(failed)?;
-        dialog.SetTitle(match kind {
-            Kind::Export => w!("Export Hush settings"),
-            Kind::Import => w!("Import Hush settings"),
-        })
-        .map_err(failed)?;
+        dialog
+            .SetTitle(match kind {
+                Kind::Export => w!("Export Hush settings"),
+                Kind::Import => w!("Import Hush settings"),
+            })
+            .map_err(failed)?;
         // Cancelling returns an error (ERROR_CANCELLED).
         if dialog.Show(None).is_err() {
             return Ok(None);

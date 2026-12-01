@@ -51,7 +51,9 @@ impl LevelWatch {
         };
         let step = self
             .last_update
-            .map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32())
+            .map_or(0.0, |last| {
+                now.saturating_duration_since(last).as_secs_f32()
+            })
             .min(MAX_STEP);
         self.last_update = Some(now);
 
@@ -131,7 +133,10 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(watch.update(levels(0.2, true), t0), None);
         let at = t0 + Duration::from_millis(100);
-        assert_eq!(watch.update(levels(0.99, true), at), Some(LevelWarning::Clipping));
+        assert_eq!(
+            watch.update(levels(0.99, true), at),
+            Some(LevelWarning::Clipping)
+        );
         // Still shown shortly after, even though the signal is normal again.
         assert_eq!(
             run(&mut watch, t0, 0.1, 3.0, 0.3, true),
@@ -172,6 +177,9 @@ mod tests {
         let t0 = Instant::now();
         assert!(watch.update(levels(1.0, true), t0).is_some());
         assert_eq!(watch.update(None, t0 + Duration::from_secs(1)), None);
-        assert_eq!(watch.update(levels(0.2, true), t0 + Duration::from_secs(2)), None);
+        assert_eq!(
+            watch.update(levels(0.2, true), t0 + Duration::from_secs(2)),
+            None
+        );
     }
 }

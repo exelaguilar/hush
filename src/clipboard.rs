@@ -24,13 +24,16 @@ impl eframe::egui::Plugin for SystemClipboard {
     }
 
     fn output_hook(&mut self, _ctx: &eframe::egui::Context, output: &mut eframe::egui::FullOutput) {
-        output.platform_output.commands.retain(|command| match command {
-            eframe::egui::OutputCommand::CopyText(text) => {
-                copy(text);
-                false
-            }
-            _ => true,
-        });
+        output
+            .platform_output
+            .commands
+            .retain(|command| match command {
+                eframe::egui::OutputCommand::CopyText(text) => {
+                    copy(text);
+                    false
+                }
+                _ => true,
+            });
     }
 }
 

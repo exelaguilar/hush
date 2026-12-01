@@ -141,8 +141,13 @@ fn file_description(path: &Path) -> Option<String> {
         let key = HSTRING::from(format!(
             "\\StringFileInfo\\{language:04x}{codepage:04x}\\FileDescription"
         ));
-        if !VerQueryValueW(data.as_ptr().cast(), PCWSTR(key.as_ptr()), &mut pointer, &mut len)
-            .as_bool()
+        if !VerQueryValueW(
+            data.as_ptr().cast(),
+            PCWSTR(key.as_ptr()),
+            &mut pointer,
+            &mut len,
+        )
+        .as_bool()
             || len == 0
         {
             return None;
@@ -189,7 +194,10 @@ mod tests {
 
     #[test]
     fn names_prefer_known_then_description_then_title() {
-        assert_eq!(pick("obs64", Some("OBS Studio"), None).as_deref(), Some("OBS"));
+        assert_eq!(
+            pick("obs64", Some("OBS Studio"), None).as_deref(),
+            Some("OBS")
+        );
         assert_eq!(pick("Discord", None, None).as_deref(), Some("Discord"));
         assert_eq!(
             pick("r5apex_dx12", None, Some("Apex Legends")).as_deref(),

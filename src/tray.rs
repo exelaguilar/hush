@@ -53,7 +53,9 @@ impl Tray {
         ])
         .ok()?;
 
-        let icon = tray_icon::Icon::from_rgba(render_icon_state(32, clean_mic_on && !muted), 32, 32).ok()?;
+        let icon =
+            tray_icon::Icon::from_rgba(render_icon_state(32, clean_mic_on && !muted), 32, 32)
+                .ok()?;
         let tray = TrayIconBuilder::new()
             .with_tooltip("Hush")
             .with_icon(icon)
