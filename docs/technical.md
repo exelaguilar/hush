@@ -63,12 +63,12 @@ App preferences such as startup, tray, mute hotkey and notifications live in
 | Memory | The tray app measured about 3 MB on the developer's PC. The separate window process loads the graphics driver and releases its memory when it exits. The neural model loads inside `audiodg.exe` while a stream is open. |
 | Network | None. The only network call is **Check for updates**, which runs only when you click it. |
 
-When **Clean Mic** is off, the effects are bypassed. The model keeps running
+When **Noise removal** is off, the effects are bypassed. The model keeps running
 at a nearly inaudible setting so the audio stream's delay stays constant.
 
 ## Microphone health and repair
 
-The tray app watches the microphone that Clean Mic is installed on. It
+The tray app watches the microphone that noise removal is installed on. It
 listens for Windows device changes and probes about once a second. Windows
 notifications invalidate the device cache, which also refreshes every 5 s:
 
@@ -132,7 +132,7 @@ compression step is fast; set it yourself for a plain release build of the
 installer.
 
 `Hush-Setup.exe /S` (or `--silent`) installs with no window, and must run
-elevated. It attaches Clean Mic to the microphone Hush already uses (else
+elevated. It attaches noise removal to the microphone Hush already uses (else
 the first physical one), keeps your saved settings, does not launch the app,
 and exits 0 on success (1 if setup fails or completes with a warning).
 When the install directory is available, details are written to
@@ -154,9 +154,9 @@ Its README covers submitting them to winget-pkgs.
 | --- | --- |
 | `list` | Lists endpoints and their effects. |
 | `status` | Shows install, engine and repair status. |
-| `install --mic <name>` | Attaches Clean Mic to a microphone. Needs admin. |
+| `install --mic <name>` | Attaches noise removal to a microphone. Needs admin. |
 | `uninstall` | Removes it. Needs admin. |
-| `repair [--restart-audio]` | Puts Clean Mic back where it was recorded. Needs admin. |
+| `repair [--restart-audio]` | Puts noise removal back where it was recorded. Needs admin. |
 
 Offline tools in `examples/`:
 

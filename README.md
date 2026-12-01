@@ -55,7 +55,7 @@ Boot on. Close the window and Hush keeps working from the tray in about 3 MB
 of memory.
 
 **It keeps itself working.**
-If you unplug and replug your mic and Windows drops Clean Mic, Hush notices
+If you unplug and replug your mic and Windows drops noise removal, Hush notices
 and attempts to put it back if automatic repair is enabled. Notifications can report the result.
 
 ## What it does
@@ -69,9 +69,9 @@ and attempts to put it back if automatic repair is enabled. Notifications can re
 | **Voice that sounds like you, only better** | Natural, Warm and Broadcast presets, plus Bass, Clarity and Air, a de-esser and a pop filter. |
 | **Desk-mic mode** | Tell Hush the mic sits on your desk, and it boosts more and protects softer word endings. |
 | **Mic Test** | Monitor the selected Windows capture endpoint, hold to compare with reduced processing, and record a 10-second take. |
-| **Hotkeys** | Optional. One key mutes your mic in every app, another turns Clean Mic on and off for a quick before and after. The tray shows the state. |
+| **Hotkeys** | Optional. One key mutes your mic in every app, another turns noise removal on and off for a quick before and after. The tray shows the state. |
 | **Level warnings** | Hush tells you when your mic is clipping or too quiet to clean well. |
-| **Microphone health watch** | Notices a disconnected mic, or Clean Mic going missing after a replug, and repairs it without an administrator prompt. |
+| **Microphone health watch** | Notices a disconnected mic, or noise removal going missing after a replug, and repairs it without an administrator prompt. |
 | **Your settings, portable** | Save and restore a snapshot of your tuning, or export and import it as a file. |
 
 <table>
@@ -157,7 +157,7 @@ it on a different mic or PC? [Tell us how it went](../../issues/new/choose).
 | Badge stays *Ready (mic idle)* during a call | The app is using a different microphone, or **Audio enhancements** are off for this one. |
 | Hush says *Not processing* after you replug a USB mic | Hush repairs this by itself within a few seconds. If it doesn't, click **Fix now** on the Microphone page. |
 | Hush says *Audio enhancements are off* | Windows skips every audio effect on that mic. Click **Sound settings**, open the microphone's properties and turn **Audio enhancements** on. |
-| Hush says an app is recording without Clean Mic | That app is asking Windows for raw audio. Turn off its "exclusive" or "raw" mic mode. |
+| Hush says an app is recording without noise removal | That app is asking Windows for raw audio. Turn off its "exclusive" or "raw" mic mode. |
 | Voice sounds processed twice or robotic | Turn off Discord's noise suppression, and Sonar ClearCast or NVIDIA Broadcast on the same mic. |
 | Soft words get cut | Raise gate **Sensitivity**, or set **Mic position** to **On the desk**. |
 | Noise still opens the gate | Lower **Sensitivity**. |

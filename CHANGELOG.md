@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.0
+
+**Fixes**
+- Installing, switching microphones and repairs no longer fail with *os
+  error 1051* when another service that uses Windows audio is running,
+  such as the Windows MIDI Service. Setup stops those services first and
+  starts them again afterwards.
+- Automatic repair tasks get three minutes, enough to wait for another
+  setup and restart Windows audio. A repair that cannot start no longer
+  overwrites the result of the last one.
+- The installer creates the Start menu shortcut without PowerShell, always
+  writes `install.log`, and can't be closed halfway through installing.
+
+**A cleaner window**
+- *Clean Mic* is now called **Noise removal** everywhere: the header
+  switch, tray menu, notifications and installer.
+- The live status (*Ready*, *Talking · Discord*, warnings) sits in a card at
+  the bottom of the sidebar. The header is one row: your microphone and the
+  Noise removal switch.
+- **Settings** is split into General, Shortcuts, Tuning and Support tabs.
+  Choose System, Dark or Light, and pick an accent colour (with a hex box).
+- The sidebar can collapse to icons. Settings tabs, the theme picker and
+  voice presets share one segmented control.
+- **About** shows the full-size logo, the version and build date, and what
+  Hush does. Its actions sit on the right of each row.
+- Confirmations open in a dialog and messages appear as toasts in the
+  bottom-right corner. Windows 11 uses Segoe UI Variable.
+
+The sound is unchanged from 1.2.0.
+
 ## 1.2.1
 
 **Fixes**
@@ -30,9 +60,6 @@
   fails, and the installer writes a log to `%ProgramFiles%\Hush\install.log`.
 - Uninstalling from *Installed apps* waits for removal and shows the
   result. Setup attempts to remove its lock file during uninstall.
-- Setup and repairs that restart Windows audio first stop the services that
-  depend on it (such as the Windows MIDI Service) and start them again
-  afterwards. Before, they failed with *os error 1051* when one was running.
 
 **Behind the scenes**
 - Releases check the sound byte for byte against 1.2.0, verify that the

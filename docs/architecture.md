@@ -15,7 +15,7 @@ The app and plugin share settings under `%ProgramData%\Hush` and engine status u
   every 250 ms. Unknown keys are ignored and missing keys use defaults, so
   older and newer settings files load safely.
 - In the runtime directory, `status.txt` is a heartbeat the plugin writes once a second while audio
-  flows (every 30 s otherwise). It includes `cpu_permille`, Clean Mic's own
+  flows (every 30 s otherwise). It includes `cpu_permille`, noise removal's own
   estimated load averaged over the last 10 seconds in tenths of a percent of one core: the
   denoiser thread's CPU time (`GetThreadTimes`, read by the thread itself
   twice a second) plus the time spent in the audio callback. The plugin's
@@ -66,7 +66,7 @@ least once a second.
   `health.rs` and `mute.rs` all use it.
 - `dev.rs`: developer aids (`HUSH_SHOT`, `HUSH_PAGE`, `HUSH_THEME`, ...).
   They exist only in debug builds; a release build never reads them.
-- `tray.rs`: tray icon and menu (Open Hush, Mic Test, Clean Mic, Mute microphone, Quit).
+- `tray.rs`: tray icon and menu (Open Hush, Mic Test, Noise removal, Mute microphone, Quit).
 - `mute.rs`: the optional global mute hotkey (`RegisterHotKey` on its own
   thread) and the Windows capture-endpoint mute. Muting never touches the
   plugin or `mic.conf`. One worker thread keeps the endpoint volume of the
