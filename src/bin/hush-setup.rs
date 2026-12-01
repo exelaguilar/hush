@@ -648,7 +648,7 @@ mod windows_main {
             planned.push((format!("{FX_MODES},7"), modes.to_reg_value()));
         }
 
-        out.line(format!("Installing Hush Clean Mic on: {}", endpoint.name));
+        out.line(format!("Installing Hush noise removal on: {}", endpoint.name));
         out.line(format!(
             "  endpoint {} ({} slot)",
             endpoint.id,
@@ -760,14 +760,14 @@ mod windows_main {
             }
             apply_fx(&changes, || write_record(&record))?;
             if !previous.is_empty() {
-                out.line("  removed Clean Mic from the previous microphone");
+                out.line("  removed noise removal from the previous microphone");
             }
             Ok(())
         })
     }
 
     fn uninstall(out: &Out, restart: bool, purge: bool) -> Result<()> {
-        out.line("Removing Hush Clean Mic");
+        out.line("Removing Hush noise removal");
         let mut installed = Vec::new();
         for flow in [Flow::Capture, Flow::Render] {
             installed.extend(attachments(flow, None)?);
@@ -1094,7 +1094,7 @@ mod windows_main {
     /// any registry change.
     fn summarize(steps: &[Step], restarted: bool) -> (&'static str, String) {
         if steps.is_empty() {
-            return ("waiting", "No microphone is set up with Clean Mic.".into());
+            return ("waiting", "No microphone is set up for noise removal.".into());
         }
         if let Some(name) = steps.iter().find_map(|step| match step {
             Step::Conflict { name } => Some(name),
@@ -1102,7 +1102,7 @@ mod windows_main {
         }) {
             return (
                 "conflict",
-                format!("The audio effects for {name} conflict with Clean Mic."),
+                format!("The audio effects for {name} conflict with noise removal."),
             );
         }
         let waiting_text = |step: &Step| match step {
@@ -1122,7 +1122,7 @@ mod windows_main {
             .iter()
             .filter_map(|s| match s {
                 Step::Rewrite { name, .. } | Step::Migrate { name, .. } => {
-                    Some(format!("Clean Mic restored on {name}."))
+                    Some(format!("Noise removal restored on {name}."))
                 }
                 _ => None,
             })
@@ -1143,7 +1143,7 @@ mod windows_main {
             return (
                 "restarted",
                 format!(
-                    "Windows audio restarted; Clean Mic reloaded on {}.",
+                    "Windows audio restarted; noise removal reloaded on {}.",
                     active.join(", ")
                 ),
             );
@@ -1151,7 +1151,7 @@ mod windows_main {
         if !active.is_empty() {
             return (
                 "ok",
-                format!("Clean Mic is attached to {}.", active.join(", ")),
+                format!("Noise removal is attached to {}.", active.join(", ")),
             );
         }
         let message = steps
@@ -1758,7 +1758,7 @@ mod windows_main {
             assert!(matches!(&steps[0], Step::Rewrite { id, .. } if id == "a"));
             let (result, message) = summarize(&steps, false);
             assert_eq!(result, "repaired");
-            assert_eq!(message, "Clean Mic restored on Mic.");
+            assert_eq!(message, "Noise removal restored on Mic.");
         }
 
         #[test]
@@ -1855,13 +1855,13 @@ mod windows_main {
                 operation: "repair".into(),
                 time_unix: 42,
                 result: "repaired".into(),
-                message: "Clean Mic restored on Mic = x.\nsecond".into(),
+                message: "Noise removal restored on Mic = x.\nsecond".into(),
                 endpoint: "{0.0.1.00000000}.{abc}".into(),
             };
             let parsed = RepairReport::parse(&report.render()).unwrap();
             assert_eq!(parsed.time_unix, 42);
             assert_eq!(parsed.result, "repaired");
-            assert_eq!(parsed.message, "Clean Mic restored on Mic = x. second");
+            assert_eq!(parsed.message, "Noise removal restored on Mic = x. second");
             assert_eq!(parsed.endpoint, report.endpoint);
         }
 

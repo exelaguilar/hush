@@ -227,6 +227,20 @@ pub fn run(page: Option<String>) -> eframe::Result {
                 .with_position([rect.x, rect.y]);
             centered = false;
         }
+        // Screenshots render silently: off-screen, no taskbar button and no
+        // focus, at the size the window normally opens at.
+        (Some(_), saved) => {
+            let size = match (dev::shot_size(), saved) {
+                (None, Some(rect)) => [rect.width, rect.height],
+                _ => dev::window_size(),
+            };
+            viewport = viewport
+                .with_inner_size(size)
+                .with_position([-32_000.0, -32_000.0])
+                .with_taskbar(false)
+                .with_active(false);
+            centered = false;
+        }
         _ => viewport = viewport.with_inner_size(dev::window_size()),
     }
     let options = eframe::NativeOptions {
@@ -323,7 +337,7 @@ impl HushApp {
                 .unwrap_or_default(),
             accent_input: prefs.accent.map_or_else(String::new, prefs::format_accent),
             accent_invalid: false,
-            sidebar_open: None,
+            sidebar_open: dev::sidebar_collapsed().then_some(false),
             logo: None,
             caption_theme: None,
             shot: dev::shot_path().map(|path| (path, Instant::now(), false)),
@@ -585,7 +599,7 @@ impl HushApp {
                 Ok(settings_io::DialogResult::Imported(imported)) => {
                     self.apply_loaded_settings(imported);
                     self.show_notice((
-                        "Imported. Clean Mic stays as it was (on or off).".into(),
+                        "Imported. Noise removal stays on or off as it was.".into(),
                         true,
                     ));
                     self.jobs.file = None;
@@ -841,10 +855,13 @@ impl eframe::App for HushApp {
                         let padding = theme::page_padding(ui.available_width());
                         egui::Panel::top("header")
                             .show_separator_line(true)
-                            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(
-                                padding,
-                                theme::SPACE_8 as i8,
-                            )))
+                            // The toggle sits close to the sidebar it controls.
+                            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                                left: theme::SPACE_12 as i8,
+                                right: padding,
+                                top: theme::SPACE_8 as i8,
+                                bottom: theme::SPACE_8 as i8,
+                            }))
                             .show(ui, |ui| {
                                 theme::compact(ui, |ui| self.header(ui, sidebar_open))
                             });

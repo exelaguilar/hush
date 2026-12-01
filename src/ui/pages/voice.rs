@@ -1,8 +1,8 @@
 //! Voice page: presets, equalizer and level controls.
 
 use super::super::HushApp;
-use crate::theme::{self, palette};
-use eframe::egui::{self, RichText};
+use crate::theme;
+use eframe::egui;
 use hush_apo::settings::Preset;
 
 impl HushApp {
@@ -19,27 +19,11 @@ impl HushApp {
                 Some("Preset"),
                 Some("A starting point; adjust the sliders to taste."),
                 |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let p = palette(ui);
-                        for preset in Preset::ALL {
-                            let selected = self.settings.preset == preset;
-                            let button = egui::Button::new(if selected {
-                                theme::semibold_text(preset.label()).color(p.primary_foreground)
-                            } else {
-                                RichText::new(preset.label())
-                            })
-                            .fill(if selected { p.primary } else { p.background })
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if selected { p.primary } else { p.border },
-                            ))
-                            .corner_radius(theme::CONTROL_RADIUS);
-                            if ui.add(button).clicked() && !selected {
-                                preset.apply(&mut self.settings);
-                                changed = true;
-                            }
-                        }
-                    });
+                    let options = Preset::ALL.map(|preset| (preset, preset.label()));
+                    if let Some(preset) = theme::segmented(ui, self.settings.preset, &options) {
+                        preset.apply(&mut self.settings);
+                        changed = true;
+                    }
                 },
             );
             ui.add_space(theme::SPACE_16);

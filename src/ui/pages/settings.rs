@@ -44,16 +44,11 @@ impl HushApp {
             "Settings",
             "Choose how Hush looks, starts, and behaves.",
         );
-        theme::compact(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for tab in SettingsTab::ALL {
-                    if theme::segment(ui, self.settings_tab == tab, tab.label()).clicked() {
-                        self.reset_open = false;
-                        self.settings_tab = tab;
-                    }
-                }
-            });
-        });
+        let tabs = SettingsTab::ALL.map(|tab| (tab, tab.label()));
+        if let Some(tab) = theme::segmented(ui, self.settings_tab, &tabs) {
+            self.reset_open = false;
+            self.settings_tab = tab;
+        }
         ui.add_space(theme::SPACE_16);
         match self.settings_tab {
             SettingsTab::General => self.general_settings(ui),
@@ -72,21 +67,14 @@ impl HushApp {
                 "System follows the Windows setting.",
                 208.0,
                 |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        for appearance in prefs::Appearance::ALL {
-                            if theme::segment(
-                                ui,
-                                self.prefs.appearance == appearance,
-                                appearance.label(),
-                            )
-                            .clicked()
-                            {
-                                self.prefs.appearance = appearance;
-                                ui.ctx().set_theme(appearance.preference());
-                                self.save_prefs();
-                            }
-                        }
-                    });
+                    let options = prefs::Appearance::ALL.map(|item| (item, item.label()));
+                    if let Some(appearance) =
+                        theme::segmented(ui, self.prefs.appearance, &options)
+                    {
+                        self.prefs.appearance = appearance;
+                        ui.ctx().set_theme(appearance.preference());
+                        self.save_prefs();
+                    }
                 },
             );
             theme::separator(ui);
@@ -158,8 +146,8 @@ impl HushApp {
         theme::card(ui, Some("Microphone health"), None, |ui| {
             theme::row(
                 ui,
-                "Repair Clean Mic automatically",
-                "If your mic reconnects without Clean Mic, Hush puts it back. This can briefly restart Windows audio.",
+                "Repair noise removal automatically",
+                "If your mic reconnects without noise removal, Hush puts it back. This can briefly restart Windows audio.",
                 |ui| {
                     if theme::switch(ui, &mut self.prefs.auto_repair, "Repair automatically")
                         .changed()
@@ -172,7 +160,7 @@ impl HushApp {
             theme::row(
                 ui,
                 "Notifications",
-                "Tells you when your microphone disconnects or Clean Mic stops working.",
+                "Tells you when your microphone disconnects or noise removal stops working.",
                 |ui| {
                     if theme::switch(ui, &mut self.prefs.notifications, "Notifications").changed() {
                         self.save_prefs();
@@ -282,13 +270,13 @@ impl HushApp {
             }
         });
         ui.add_space(theme::SPACE_16);
-        theme::card(ui, Some("Clean Mic hotkey"), None, |ui| {
+        theme::card(ui, Some("Noise removal hotkey"), None, |ui| {
             theme::row(
                 ui,
-                "Clean Mic on/off hotkey",
-                "Turns Clean Mic on and off from anywhere, for a quick before and after in a call or game.",
+                "Noise removal on/off hotkey",
+                "Turns noise removal on and off from anywhere, for a quick before and after in a call or game.",
                 |ui| {
-                    if theme::switch(ui, &mut self.prefs.toggle_hotkey, "Clean Mic hotkey")
+                    if theme::switch(ui, &mut self.prefs.toggle_hotkey, "Noise removal hotkey")
                         .changed()
                     {
                         self.save_prefs();
@@ -335,7 +323,7 @@ impl HushApp {
             theme::separator(ui);
             let snapshot_note = match self.snapshot_saved {
                 Some(saved) => format!(
-                    "Saved {}. Restoring keeps Clean Mic on or off as it is.",
+                    "Saved {}. Restoring keeps noise removal on or off as it is.",
                     settings_io::ago(
                         SystemTime::now()
                             .duration_since(saved)

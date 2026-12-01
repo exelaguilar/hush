@@ -154,7 +154,7 @@ impl Health {
             Health::Healthy => "Healthy",
             Health::Disconnected => "Microphone disconnected",
             Health::Missing | Health::NotProcessing | Health::Bypassed | Health::Failing => {
-                "Clean Mic not processing"
+                "Noise removal not running"
             }
             Health::EnhancementsOff => "Enhancements off",
             Health::EffectConflict => "Effect slot conflict",
@@ -167,22 +167,22 @@ impl Health {
         match self {
             Health::Healthy => String::new(),
             Health::Disconnected => {
-                format!("{mic} is disconnected. Clean Mic will resume when it's back.")
+                format!("{mic} is disconnected. Noise removal resumes when it's back.")
             }
             Health::Missing => {
-                format!("Clean Mic is missing from {mic} since it reconnected.")
+                format!("Noise removal is missing from {mic} since it reconnected.")
             }
             Health::NotProcessing => {
-                format!("An app is recording from {mic}, but Clean Mic is not processing it.")
+                format!("An app is recording from {mic}, but noise removal is not processing it.")
             }
             Health::Bypassed => format!(
-                "An app is recording from {mic} without Clean Mic. It may be asking Windows for raw, unprocessed audio."
+                "An app is recording from {mic} without noise removal. It may be asking Windows for raw, unprocessed audio."
             ),
             Health::Failing => "Automatic repair keeps failing.".into(),
             Health::EnhancementsOff => {
-                format!("Audio enhancements are off for {mic}, so Windows skips Clean Mic.")
+                format!("Audio enhancements are off for {mic}, so Windows skips noise removal.")
             }
-            Health::EffectConflict => format!("The effect settings for {mic} conflict with Clean Mic. Select another microphone or review its effects in Windows."),
+            Health::EffectConflict => format!("The effect settings for {mic} conflict with noise removal. Select another microphone or review its effects in Windows."),
             Health::Unavailable => "Hush is reconnecting to Windows Audio.".into(),
             Health::WrongMic { app, other } => format!("{app} is using {other}, not {mic}."),
         }
@@ -224,11 +224,11 @@ impl Notice {
                 Health::Disconnected.message(mic),
             ),
             Notice::Restored(mic) => (
-                "Clean Mic restored".into(),
-                format!("Clean Mic restored on {mic}."),
+                "Noise removal restored".into(),
+                format!("Noise removal restored on {mic}."),
             ),
             Notice::Bypassed(mic) => (
-                "Clean Mic is bypassed".into(),
+                "Noise removal is bypassed".into(),
                 Health::Bypassed.message(mic),
             ),
             Notice::Failing => (

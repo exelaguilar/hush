@@ -293,16 +293,69 @@ pub fn inspect_label(ui: &mut Ui, label: RichText, full: &str) {
     });
 }
 
-pub fn segment(ui: &mut Ui, selected: bool, label: &str) -> Response {
+/// Segmented control: the options sit together on one tinted track and the
+/// selected one is a raised pill. 34 px tall overall. Returns the option
+/// that was clicked, if it differs from `current`.
+pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, current: T, options: &[(T, &str)]) -> Option<T> {
     let p = palette(ui);
-    let button = egui::Button::selectable(selected, RichText::new(label).color(p.foreground))
-        .corner_radius(CONTROL_RADIUS);
-    let button = if selected {
-        button.fill(p.muted).stroke(Stroke::new(1.0, p.border))
+    let dark = ui.visuals().dark_mode;
+    let (track, pill) = if dark {
+        (p.raised, p.muted.lerp_to_gamma(p.foreground, 0.06))
     } else {
-        button.frame_when_inactive(false)
+        (p.muted, p.card)
     };
-    ui.add(button)
+    let mut picked = None;
+    egui::Frame::new()
+        .fill(track)
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(margin(SPACE_4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_4;
+                ui.spacing_mut().button_padding = Vec2::new(SPACE_12, 0.0);
+                // Inside a right-aligned row egui lays items out right to
+                // left; walk the options backwards so they still read in order.
+                let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+                let ordered: Vec<_> = if rtl {
+                    options.iter().rev().collect()
+                } else {
+                    options.iter().collect()
+                };
+                for &(value, label) in ordered {
+                    let selected = value == current;
+                    let text = if selected {
+                        RichText::new(label).family(semibold()).color(p.foreground)
+                    } else {
+                        RichText::new(label).color(p.muted_foreground)
+                    };
+                    let mut button = egui::Button::selectable(selected, text)
+                        .min_size(Vec2::new(0.0, COMPACT - 2.0))
+                        .corner_radius(CONTROL_RADIUS)
+                        .frame_when_inactive(selected);
+                    if selected {
+                        button = button.fill(pill).stroke(Stroke::new(
+                            1.0,
+                            if dark { Color32::TRANSPARENT } else { p.border },
+                        ));
+                    }
+                    let response = ui
+                        .add(button)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if response.has_focus() {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            CONTROL_RADIUS,
+                            Stroke::new(2.0, p.primary),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response.clicked() && !selected {
+                        picked = Some(value);
+                    }
+                }
+            });
+        });
+    picked
 }
 
 pub fn accent_picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {

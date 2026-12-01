@@ -94,11 +94,14 @@ not go down with it.
 ## Debug UI screenshots
 
 Build the app with `cargo build --offline --locked --bin hush`. For a static
-layout check, set `HUSH_SHOT` to a writable PNG path, `HUSH_SHOT_SIZE=680x480`,
-`HUSH_PAGE` to `microphone`, `noise`, `voice`, `test`, `settings` or `about`,
-and `HUSH_THEME` to `light` or `dark`. Run `target\debug\hush.exe` for each
-page and theme. Also capture a page with `HUSH_SHOT_SIZE` unset to check the
-default 1080×720 layout. Leave `HUSH_SHOT_TEST` unset to avoid opening the microphone.
+layout check, set `HUSH_SHOT` to a writable PNG path, `HUSH_PAGE` to
+`microphone`, `noise`, `voice`, `test`, `settings` or `about`, and
+`HUSH_THEME` to `light` or `dark`, then run `target\debug\hush.exe` for each
+page and theme. The window renders off-screen, without focus or a taskbar
+button, at your saved window size (1080×720 if none). `HUSH_SHOT_SIZE=WxH`
+picks another size, `HUSH_SETTINGS_TAB` a Settings tab, and
+`HUSH_SIDEBAR=collapsed` the collapsed sidebar. Leave `HUSH_SHOT_TEST` unset
+to avoid opening the microphone.
 
 ## Tried it on your setup?
 

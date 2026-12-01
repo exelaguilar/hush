@@ -62,7 +62,7 @@ fn uninstall() {
         MessageBoxW(
             None,
             windows_core::w!(
-                "Remove Hush and Clean Mic from this PC?\n\nWindows audio restarts for a moment."
+                "Remove Hush and its noise removal from this PC?\n\nWindows audio restarts for a moment."
             ),
             windows_core::w!("Uninstall Hush"),
             MB_YESNO | MB_ICONQUESTION,

@@ -2,9 +2,11 @@
 //! builds: a release build never reads them.
 //!
 //! * `HUSH_SHOT=<file.png>` saves a screenshot and exits (and runs beside an
-//!   installed Hush). `HUSH_SHOT_DELAY` (ms), `HUSH_SHOT_SCALE`,
-//!   `HUSH_SHOT_SIZE=820x760` and `HUSH_SHOT_TEST=1` (open the mic so the
-//!   meters move) tune it.
+//!   installed Hush). The window renders off-screen without focus or a
+//!   taskbar button, at the saved window size. `HUSH_SHOT_DELAY` (ms),
+//!   `HUSH_SHOT_SCALE`, `HUSH_SHOT_SIZE=820x760` and `HUSH_SHOT_TEST=1` (open
+//!   the mic so the meters move) tune it.
+//! * `HUSH_SIDEBAR=collapsed` starts with the sidebar collapsed.
 //! * `HUSH_PAGE=microphone|noise|voice|test|settings|about` opens a page.
 //! * `HUSH_THEME=light|dark` overrides the Windows theme.
 //! * `HUSH_DEMO_TOAST=1` shows the "recording saved" toast.
@@ -61,14 +63,21 @@ pub fn theme() -> Option<egui::ThemePreference> {
     }
 }
 
+/// `HUSH_SIDEBAR=collapsed` opens with the sidebar collapsed.
+pub fn sidebar_collapsed() -> bool {
+    var("HUSH_SIDEBAR").as_deref() == Some("collapsed")
+}
+
+/// Explicit size from `HUSH_SHOT_SIZE` (`1080x720`), if set.
+pub fn shot_size() -> Option<[f32; 2]> {
+    let s = var("HUSH_SHOT_SIZE")?;
+    let (w, h) = s.split_once('x')?;
+    Some([w.parse().ok()?, h.parse().ok()?])
+}
+
 /// Window size: 1080x720 by default, or `HUSH_SHOT_SIZE` times `HUSH_SHOT_SCALE`.
 pub fn window_size() -> [f32; 2] {
     let scale = shot_scale().unwrap_or(1.0);
-    let [w, h] = var("HUSH_SHOT_SIZE")
-        .and_then(|s| {
-            let (w, h) = s.split_once('x')?;
-            Some([w.parse().ok()?, h.parse().ok()?])
-        })
-        .unwrap_or([1080.0, 720.0]);
+    let [w, h] = shot_size().unwrap_or([1080.0, 720.0]);
     [w * scale, h * scale]
 }

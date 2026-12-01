@@ -140,6 +140,25 @@ impl HushApp {
         self.caption_theme = Some(current);
     }
 
+    /// The app logo, rendered once at 256 px so it stays sharp at any size
+    /// and display scale.
+    pub(in crate::ui) fn logo_texture(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
+        const SIZE: u32 = 256;
+        self.logo.get_or_insert_with(|| {
+            ctx.load_texture(
+                "hush-logo",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [SIZE as usize; 2],
+                    &crate::icon_art::render_icon(SIZE),
+                ),
+                egui::TextureOptions {
+                    mipmap_mode: Some(egui::TextureFilter::Linear),
+                    ..egui::TextureOptions::LINEAR
+                },
+            )
+        })
+    }
+
     pub(in crate::ui) fn sidebar(&mut self, ui: &mut egui::Ui, expanded: bool) {
         let p = palette(ui);
         let brand_gap = if expanded {
@@ -152,25 +171,18 @@ impl HushApp {
             ui.spacing_mut().button_padding.x = theme::SPACE_4;
             ui.spacing_mut().item_spacing.y = theme::SPACE_4;
         }
-        ui.horizontal(|ui| {
-            let logo = self.logo.get_or_insert_with(|| {
-                ui.ctx().load_texture(
-                    "hush-logo",
-                    egui::ColorImage::from_rgba_unmultiplied(
-                        [64, 64],
-                        &crate::icon_art::render_icon(64),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                )
-            });
-            ui.add(egui::Image::new((
-                logo.id(),
-                egui::Vec2::splat(theme::COMPACT),
-            )));
+        let logo = self.logo_texture(ui.ctx()).id();
+        let brand = |ui: &mut egui::Ui| {
+            ui.add(egui::Image::new((logo, egui::Vec2::splat(theme::COMPACT))));
             if expanded {
                 ui.label(theme::semibold_text("Hush").size(theme::SECTION));
             }
-        });
+        };
+        if expanded {
+            ui.horizontal(brand);
+        } else {
+            ui.vertical_centered(brand);
+        }
         ui.add_space(brand_gap);
         if expanded {
             ui.label(
@@ -195,10 +207,11 @@ impl HushApp {
             } else {
                 RichText::new(page.label()).color(p.muted_foreground)
             };
+            // Collapsed: grow on both sides so the icon sits in the middle.
             let atoms = if expanded {
                 egui::Atoms::from(vec![icon, text.into()])
             } else {
-                egui::Atoms::from(vec![icon])
+                egui::Atoms::from(vec![egui::Atom::grow(), icon, egui::Atom::grow()])
             };
             let button = egui::Button::selectable(selected, atoms)
                 .gap(theme::SPACE_8)
@@ -265,31 +278,63 @@ impl HushApp {
         for page in Page::SECONDARY {
             nav(ui, page);
         }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+        let align = if expanded {
+            egui::Align::Min
+        } else {
+            egui::Align::Center
+        };
+        ui.with_layout(egui::Layout::bottom_up(align), |ui| {
             ui.add_space(theme::SPACE_12);
             let show_action = attention && self.page != Page::Microphone;
-            let height = if show_action { 68.0 } else { 34.0 };
+            // Fixed heights keep the card pinned to the bottom: two text
+            // lines plus padding, and room for the action when it shows.
+            let height = match (expanded, show_action) {
+                (false, _) => theme::COMPACT,
+                (true, false) => 68.0,
+                (true, true) => 68.0 + theme::COMPACT + theme::SPACE_8,
+            };
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), height),
-                egui::Layout::top_down(egui::Align::Min),
+                egui::Layout::top_down(align),
                 |ui| self.sidebar_status(ui, expanded, show_action),
             );
         });
     }
 
+    /// The live status for the sidebar card: colour, headline and the line
+    /// under it ("Ready" over "Mic idle", "Talking" over "Discord").
+    fn status_summary(&self, p: theme::Palette) -> (egui::Color32, String, String) {
+        let health = self.health.current();
+        let mic = self.selected_mic_name().unwrap_or("No microphone");
+        if health.needs_attention() {
+            return (p.warning, health.short().into(), mic.into());
+        }
+        if self.mute.is_muted() {
+            return (p.destructive, "Mic muted".into(), mic.into());
+        }
+        let (color, status) = self.status();
+        let talking = self
+            .live_levels
+            .is_some_and(|levels| levels.voice && levels.age_ms() < 1500);
+        let (title, detail) = match status {
+            "Active" => (
+                if talking { "Talking" } else { "Active" },
+                self.apps_label().unwrap_or_else(|| "Processing".into()),
+            ),
+            "Ready (mic idle)" => ("Ready", "Mic idle".into()),
+            "Off" => ("Noise removal off", "Your mic is unprocessed".into()),
+            "Not installed" => ("Not set up", "Set it up on Microphone".into()),
+            other => (other, mic.into()),
+        };
+        (color, title.into(), detail)
+    }
+
     fn sidebar_status(&mut self, ui: &mut egui::Ui, expanded: bool, show_action: bool) {
         let p = palette(ui);
-        let health = self.health.current();
-        let attention = health.needs_attention();
-        let (color, status) = if attention {
-            (p.warning, health.short())
-        } else if self.mute.is_muted() {
-            (p.destructive, "Mic muted")
-        } else if self.selected_mic_name().is_some() {
-            (p.success, "Mic connected")
-        } else {
-            (p.muted_foreground, "No microphone")
-        };
+        let attention = self.health.current().needs_attention();
+        let (color, title, detail) = self.status_summary(p);
+        let status = format!("{title} · {detail}");
+        let status = status.as_str();
         if !expanded {
             let icon = egui::Atom::paint(egui::Vec2::splat(theme::ICON), |ui, args| {
                 let center = args.rect.center();
@@ -299,8 +344,11 @@ impl HushApp {
                     "!"
                 } else if self.mute.is_muted() {
                     "−"
-                } else {
+                } else if color == p.success {
                     "✓"
+                } else {
+                    // Off or not set up: an empty ring.
+                    ""
                 };
                 ui.painter().text(
                     center,
@@ -340,20 +388,32 @@ impl HushApp {
             .fill(fill)
             .stroke(egui::Stroke::new(1.0, border))
             .corner_radius(theme::CARD_RADIUS)
-            .inner_margin(theme::margin(theme::SPACE_8))
+            .inner_margin(theme::margin(theme::SPACE_12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().interact_size.y = theme::ICON;
+                ui.spacing_mut().item_spacing.y = theme::SPACE_4;
+                // Headline with its colour dot, the detail stacked underneath.
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_8;
                     let (dot, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 3.5, color);
-                    ui.add(
-                        egui::Label::new(RichText::new(status).small().color(p.muted_foreground))
-                            .truncate(),
-                    )
-                    .on_hover_text(status);
+                    ui.painter().circle_filled(dot.center(), 4.0, color);
+                    ui.add(egui::Label::new(theme::semibold_text(&title)).truncate())
+                        .on_hover_text(&title);
+                });
+                let full = if self.apps_label().is_some_and(|apps| apps == detail) {
+                    self.health.agent.apps.join(", ")
+                } else {
+                    detail.clone()
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(theme::SPACE_16);
+                    theme::inspect_label(
+                        ui,
+                        RichText::new(&detail).small().color(p.muted_foreground),
+                        &full,
+                    );
                 });
                 if show_action
                     && ui
@@ -368,52 +428,28 @@ impl HushApp {
             });
     }
 
+    /// One row: sidebar toggle and the microphone on the left, the noise
+    /// removal switch on the right. Live status lives in the sidebar card.
     pub(in crate::ui) fn header(&mut self, ui: &mut egui::Ui, expanded: bool) {
-        let p = palette(ui);
-        let (color, status) = self.status();
-        let apps = self.apps_label().filter(|_| status == "Active");
-        let talking = status == "Active"
-            && self
-                .live_levels
-                .is_some_and(|levels| levels.voice && levels.age_ms() < 1500);
-        let activity = if talking { "Talking" } else { status };
-        let detail = apps.as_ref().map(|apps| format!("{activity} · {apps}"));
         ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), 36.0),
+            egui::vec2(ui.available_width(), theme::CONTROL),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                if theme::switch(ui, &mut self.settings.enabled, "Clean Mic")
-                    .on_hover_text("Turn microphone processing on or off")
+                ui.spacing_mut().item_spacing.x = theme::SPACE_8;
+                if theme::switch(ui, &mut self.settings.enabled, "Noise removal")
+                    .on_hover_text("Turn noise removal and voice processing on or off")
                     .changed()
                 {
                     self.mark_dirty();
                 }
-                ui.label(theme::semibold_text("Clean Mic"));
+                ui.label(theme::semibold_text("Noise removal"));
                 ui.add_space(theme::SPACE_8);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_4;
                     self.sidebar_toggle(ui, expanded);
+                    ui.add_space(theme::SPACE_4);
                     let mic = self.selected_mic_name().unwrap_or("No microphone selected");
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = theme::SPACE_4;
-                        theme::inspect_label(ui, theme::semibold_text(mic), mic);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = theme::SPACE_4;
-                            let (dot, _) = ui
-                                .allocate_exact_size(egui::Vec2::splat(7.0), egui::Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 3.0, color);
-                            let label = ui.add(
-                                egui::Label::new(
-                                    RichText::new(detail.as_deref().unwrap_or(activity))
-                                        .small()
-                                        .color(p.muted_foreground),
-                                )
-                                .truncate(),
-                            );
-                            if apps.is_some() {
-                                label.on_hover_text(self.health.agent.apps.join(", "));
-                            }
-                        });
-                    });
+                    theme::inspect_label(ui, theme::semibold_text(mic), mic);
                 });
             },
         );
@@ -456,7 +492,7 @@ impl HushApp {
         let p = palette(ui);
         let informational = !current.needs_attention();
         let message = if fixing {
-            "Fixing Clean Mic…".to_string()
+            "Fixing noise removal…".to_string()
         } else {
             current.message(self.health.target())
         };

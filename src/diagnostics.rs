@@ -46,7 +46,7 @@ pub fn text(report: &Report) -> String {
     );
     let _ = writeln!(
         out,
-        "Clean Mic installed on: {}",
+        "Noise removal installed on: {}",
         if report.attached.is_empty() {
             "none".to_string()
         } else {
@@ -63,7 +63,7 @@ pub fn text(report: &Report) -> String {
             if let Some(permille) = status.cpu_permille {
                 let _ = writeln!(
                     out,
-                    "Estimated Clean Mic load: {}.{}% of one core",
+                    "Estimated noise removal load: {}.{}% of one core",
                     permille / 10,
                     permille % 10
                 );

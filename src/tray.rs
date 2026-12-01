@@ -38,7 +38,7 @@ impl Tray {
     ) -> Option<Self> {
         let open = MenuItem::new("Open Hush", true, None);
         let mic_test = MenuItem::new("Mic Test…", true, None);
-        let clean_mic = CheckMenuItem::new("Clean Mic", true, clean_mic_on, None);
+        let clean_mic = CheckMenuItem::new("Noise removal", true, clean_mic_on, None);
         let mute = CheckMenuItem::new("Mute microphone", true, muted, None);
         let quit = MenuItem::new("Quit Hush", true, None);
         let menu = Menu::new();

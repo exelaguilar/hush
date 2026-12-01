@@ -93,14 +93,14 @@ impl HushApp {
                 }
                 theme::hint(
                     ui,
-                    "Level after Clean Mic. Silence between words is normal.",
+                    "Level after noise removal. Silence between words is normal.",
                 );
             });
             ui.add_space(theme::SPACE_16);
             theme::card(ui, Some("Compare"), None, |ui| {
                 theme::row(
                     ui,
-                    "Original vs. Clean Mic",
+                    "Original vs. noise removal",
                     "With Hear myself on, hold the button to hear your raw microphone.",
                     |ui| self.compare_button(ui),
                 );
@@ -135,7 +135,7 @@ impl HushApp {
                     ui,
                     "Record and play back",
                     &format!(
-                        "Records {} seconds. Try once with Clean Mic on and once off.",
+                        "Records {} seconds. Try once with noise removal on and once off.",
                         mic_test::RECORD_SECONDS
                     ),
                     |ui| match test.recording_progress() {

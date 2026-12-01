@@ -1,4 +1,4 @@
-//! Microphone page: choose the microphone and install Clean Mic on it.
+//! Microphone page: choose the microphone and set up noise removal on it.
 
 use super::super::{open_in_shell, HushApp};
 use crate::{
@@ -12,7 +12,7 @@ impl HushApp {
         theme::page_header(
             ui,
             "Microphone",
-            "Choose your microphone and install Clean Mic on it. Apps keep using that microphone as usual.",
+            "Choose your microphone and set up noise removal on it. Apps keep using that microphone as usual.",
         );
         self.health_banner(ui);
         let attached_here = self.attached_here();
@@ -105,7 +105,7 @@ impl HushApp {
             let busy = self.jobs.setup.is_some();
             theme::row(
                 ui,
-                "Clean Mic",
+                "Noise removal",
                 if attached_here {
                     "Installed on this microphone."
                 } else {
@@ -125,7 +125,7 @@ impl HushApp {
                         if self.state.capture_ids.is_empty() {
                             "Install"
                         } else {
-                            "Switch Clean Mic"
+                            "Move it here"
                         },
                     )
                     .clicked()
@@ -173,7 +173,7 @@ impl HushApp {
         theme::card(ui, Some("How it works"), None, |ui| {
             theme::hint(
                 ui,
-                "Clean Mic runs in Windows and keeps working when this window is closed. Apps that request raw capture can bypass it.",
+                "Noise removal runs in Windows and keeps working when this window is closed. Apps that request raw capture can bypass it.",
             );
             theme::hint(
                 ui,

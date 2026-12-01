@@ -244,7 +244,7 @@ impl Agent {
                 self.enabled = current.enabled;
                 self.settings_mtime = mtime(&settings::settings_path());
             }
-            Err(error) => notify::show("Could not change Clean Mic", &error.to_string()),
+            Err(error) => notify::show("Could not change noise removal", &error.to_string()),
         }
     }
 
@@ -360,7 +360,7 @@ impl Agent {
         } else if muted {
             tray.set_tooltip("Hush \u{2013} microphone muted");
         } else {
-            tray.set_tooltip(&format!("Hush \u{2013} Clean Mic: {}", self.status()));
+            tray.set_tooltip(&format!("Hush \u{2013} noise removal: {}", self.status()));
         }
     }
 

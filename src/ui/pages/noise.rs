@@ -12,14 +12,14 @@ impl HushApp {
         theme::card(
             ui,
             Some("Live"),
-            Some("Live input and output levels for the Clean Mic effect."),
+            Some("Live input and output levels for noise removal."),
             |ui| match live {
                 None => theme::hint(
                     ui,
                     if self.health.agent.apps.is_empty() {
                         "No live levels. Open Mic Test or start capture in another app."
                     } else {
-                        "An app is using the microphone. Clean Mic has no live levels for it yet."
+                        "An app is using the microphone. Noise removal has no live levels for it yet."
                     },
                 ),
                 Some(levels) => {
@@ -74,7 +74,7 @@ impl HushApp {
         self.live_card(ui);
         let mut changed = false;
         ui.add_enabled_ui(self.settings.enabled, |ui| {
-            theme::card(ui, Some("Noise cancellation"), Some("AI noise removal (DeepFilterNet 3): keyboard, fans, clicks, room noise."), |ui| {
+            theme::card(ui, Some("Noise cancellation"), Some("AI model (DeepFilterNet 3) for keyboards, fans, clicks and room noise."), |ui| {
                 theme::row(ui, "Enabled", "", |ui| {
                     changed |= theme::switch(ui, &mut self.settings.noise_suppression, "Noise cancellation").changed();
                 });

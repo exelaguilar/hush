@@ -536,7 +536,7 @@ mod install {
                     run_logged(log_to, &mut setup)
                 })();
                 let _ = fs::remove_dir_all(&staging);
-                result.map_err(|e| format!("Clean Mic setup could not finish: {e}"))
+                result.map_err(|e| format!("Noise removal setup could not finish: {e}"))
             }
             None => Ok(()),
         };
@@ -920,13 +920,13 @@ mod wizard {
             self.header(ui, "Options", "You can change all of these later in Hush.");
             theme::card(ui, None, None, |ui| {
                 if self.mics.is_empty() {
-                    theme::hint(ui, "No microphone found. You can turn on Clean Mic later from the Hush window.");
+                    theme::hint(ui, "No microphone found. You can turn on noise removal later from the Hush window.");
                     self.attach = false;
                 } else {
                     theme::row(
                         ui,
                         "Clean up my microphone",
-                        "Install Clean Mic on the microphone below.",
+                        "Set up noise removal on the microphone below.",
                         |ui| {
                             theme::switch(ui, &mut self.attach, "Clean up my microphone");
                         },
