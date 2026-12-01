@@ -54,6 +54,10 @@ pub struct Palette {
     pub track: Color32,
     pub border: Color32,
     pub control_border: Color32,
+    /// Inputs and selects (`field`).
+    pub field: Color32,
+    /// Fill behind accent states (`accent-soft`).
+    pub accent_soft: Color32,
     pub foreground: Color32,
     pub muted_foreground: Color32,
     pub primary: Color32,
@@ -72,6 +76,8 @@ pub const DARK: Palette = Palette {
     track: color(0x44444c),
     border: color(0x333338),
     control_border: color(0x72727a),
+    field: color(0x141416),
+    accent_soft: color(0x173b46),
     foreground: color(0xf5f5f6),
     muted_foreground: color(0xb0b0b9),
     primary: color(0x55c9dc),
@@ -90,6 +96,8 @@ pub const LIGHT: Palette = Palette {
     track: color(0xd4d4dc),
     border: color(0xdadae1),
     control_border: color(0x84848f),
+    field: Color32::WHITE,
+    accent_soft: color(0xdcf1f5),
     foreground: color(0x17171b),
     muted_foreground: color(0x595965),
     primary: color(0x0b7487),
@@ -122,6 +130,7 @@ pub fn accent(ctx: &egui::Context, chosen: Option<[u8; 3]>) {
                 adjusted = adjusted.lerp_to_gamma(ink, 0.25);
             }
             p.primary = adjusted;
+            p.accent_soft = p.card.lerp_to_gamma(adjusted, if dark { 0.25 } else { 0.15 });
             p.primary_foreground = if contrast(adjusted, Color32::WHITE) >= 4.5 {
                 Color32::WHITE
             } else {
@@ -159,6 +168,29 @@ fn semibold() -> FontFamily {
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let read = |name: &str| std::fs::read(format!(r"C:\Windows\Fonts\{name}")).ok();
+    // Windows 11: Segoe UI Variable, one variable file for both weights.
+    if let Some(variable) = read("SegUIVar.ttf") {
+        let weight = |wght: f32| egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([("wght", wght)]),
+            ..Default::default()
+        };
+        fonts.font_data.insert(
+            "segoe".into(),
+            Arc::new(FontData::from_owned(variable.clone()).tweak(weight(400.0))),
+        );
+        fonts.font_data.insert(
+            "segoe-semibold".into(),
+            Arc::new(FontData::from_owned(variable).tweak(weight(600.0))),
+        );
+        let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+        let mut semibold_stack = proportional.clone();
+        proportional.insert(0, "segoe".into());
+        semibold_stack.insert(0, "segoe-semibold".into());
+        fonts.families.insert(semibold(), semibold_stack);
+        ctx.set_fonts(fonts);
+        return;
+    }
+    // Windows 10: the static Segoe UI files.
     if let Some(regular) = read("segoeui.ttf") {
         fonts
             .font_data
@@ -196,7 +228,7 @@ fn visuals_for(p: Palette, dark: bool) -> egui::Visuals {
     v.window_fill = p.card;
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(CARD_RADIUS);
-    v.extreme_bg_color = p.background;
+    v.extreme_bg_color = p.field;
     v.faint_bg_color = p.raised;
     v.code_bg_color = p.muted;
     v.hyperlink_color = p.primary;

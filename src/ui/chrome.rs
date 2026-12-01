@@ -339,7 +339,7 @@ impl HushApp {
             let icon = egui::Atom::paint(egui::Vec2::splat(theme::ICON), |ui, args| {
                 let center = args.rect.center();
                 ui.painter()
-                    .circle_stroke(center, 6.0, egui::Stroke::new(1.25, color));
+                    .circle_stroke(center, 6.0, egui::Stroke::new(1.0, color));
                 let mark = if attention {
                     "!"
                 } else if self.mute.is_muted() {
@@ -464,7 +464,7 @@ impl HushApp {
         let p = palette(ui);
         let icon = egui::Atom::paint(egui::Vec2::splat(theme::ICON), |ui, args| {
             let rect = args.rect.shrink(1.5);
-            let stroke = egui::Stroke::new(1.25, p.muted_foreground);
+            let stroke = egui::Stroke::new(1.0, p.muted_foreground);
             ui.painter()
                 .rect_stroke(rect, 2, stroke, egui::StrokeKind::Inside);
             ui.painter()
