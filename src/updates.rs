@@ -38,21 +38,243 @@ pub fn parse_repository(url: &str) -> Option<(String, String)> {
     (valid(owner) && valid(repo)).then(|| (owner.to_string(), repo.to_string()))
 }
 
-/// Value of a top-level-looking `"key": "value"` string in JSON text.
+/// The value of a top-level `"key": "value"` string in JSON text, or
+/// None if the key is absent or the document is malformed.
+///
+/// The body is scanned as one JSON document: every string is consumed
+/// whole, so a key inside a nested object — or inside another string's
+/// value — cannot match. The returned value is fully decoded: `\"`,
+/// `\\`, `\/`, the short escapes, `\uXXXX` and surrogate pairs
+/// included. Anything malformed (invalid escapes, lone surrogates,
+/// unescaped control characters, unterminated strings) is rejected
+/// with None rather than silently guessed at. Only the top level of
+/// the object is considered; that is where the fields Hush reads
+/// (`tag_name`, `html_url`) live.
 fn json_string(body: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let after = &body[body.find(&needle)? + needle.len()..];
-    let after = after.trim_start().strip_prefix(':')?.trim_start();
-    let mut chars = after.strip_prefix('"')?.chars();
-    let mut value = String::new();
+    let bytes = body.as_bytes();
+    let mut pos = skip_whitespace(bytes, 0);
+    if bytes.get(pos) != Some(&b'{') {
+        return None;
+    }
+    pos += 1;
     loop {
-        match chars.next()? {
-            '"' => return Some(value),
-            '\\' => match chars.next()? {
-                'n' => value.push('\n'),
-                other => value.push(other),
-            },
-            c => value.push(c),
+        pos = skip_whitespace(bytes, pos);
+        match bytes.get(pos) {
+            Some(&b'"') => {}
+            Some(&b'}') => return None, // the key is not present
+            _ => return None,           // malformed document
+        }
+        let (key_end, key_text) = read_string(bytes, pos)?;
+        pos = skip_whitespace(bytes, key_end);
+        if bytes.get(pos) != Some(&b':') {
+            return None;
+        }
+        pos = skip_whitespace(bytes, pos + 1);
+        if bytes.get(pos) == Some(&b'"') {
+            let (value_end, value_text) = read_string(bytes, pos)?;
+            if key_text == key {
+                return Some(value_text);
+            }
+            pos = value_end;
+        } else {
+            // Any other value type (object, array, number, literal):
+            // skip it whole and keep looking for the key.
+            pos = skip_other_value(bytes, pos)?;
+        }
+        pos = skip_whitespace(bytes, pos);
+        match bytes.get(pos) {
+            Some(&b',') => pos += 1,
+            Some(&b'}') => return None, // the key is not present
+            _ => return None,           // malformed document
+        }
+    }
+}
+
+fn skip_whitespace(bytes: &[u8], mut pos: usize) -> usize {
+    while matches!(
+        bytes.get(pos),
+        Some(&b' ') | Some(&b'\t') | Some(&b'\n') | Some(&b'\r')
+    ) {
+        pos += 1;
+    }
+    pos
+}
+
+/// Reads the JSON string starting at `start` (which must be a `"`).
+/// Returns the position just past the closing quote and the decoded
+/// value. Malformed strings — unterminated, invalid escapes, lone
+/// surrogates, unescaped control characters, invalid UTF-8 — yield
+/// None.
+fn read_string(bytes: &[u8], start: usize) -> Option<(usize, String)> {
+    debug_assert_eq!(bytes.get(start), Some(&b'"'));
+    let mut out = String::new();
+    let mut pos = start + 1;
+    loop {
+        let byte = *bytes.get(pos)?; // running off the end: unterminated
+        match byte {
+            b'"' => return Some((pos + 1, out)),
+            b'\\' => {
+                let escape = *bytes.get(pos + 1)?;
+                match escape {
+                    b'"' => {
+                        out.push('"');
+                        pos += 2;
+                    }
+                    b'\\' => {
+                        out.push('\\');
+                        pos += 2;
+                    }
+                    b'/' => {
+                        out.push('/');
+                        pos += 2;
+                    }
+                    b'b' => {
+                        out.push('\u{8}');
+                        pos += 2;
+                    }
+                    b'f' => {
+                        out.push('\u{c}');
+                        pos += 2;
+                    }
+                    b'n' => {
+                        out.push('\n');
+                        pos += 2;
+                    }
+                    b'r' => {
+                        out.push('\r');
+                        pos += 2;
+                    }
+                    b't' => {
+                        out.push('\t');
+                        pos += 2;
+                    }
+                    b'u' => {
+                        let first = read_hex4(bytes, pos + 2)?;
+                        let (decoded, next) = match first {
+                            0xD800..=0xDBFF => {
+                                // High surrogate: a low surrogate must
+                                // follow, forming one character.
+                                if bytes.get(pos + 6) != Some(&b'\\')
+                                    || bytes.get(pos + 7) != Some(&b'u')
+                                {
+                                    return None;
+                                }
+                                let second = read_hex4(bytes, pos + 8)?;
+                                if !(0xDC00..=0xDFFF).contains(&second) {
+                                    return None;
+                                }
+                                let combined =
+                                    0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00);
+                                (char::from_u32(combined)?, pos + 12)
+                            }
+                            0xDC00..=0xDFFF => return None, // lone low surrogate
+                            other => (char::from_u32(other)?, pos + 6),
+                        };
+                        out.push(decoded);
+                        pos = next;
+                    }
+                    _ => return None, // invalid escape
+                }
+            }
+            0x00..=0x1F => return None, // unescaped control character
+            _ => {
+                // A plain character: copy one UTF-8 sequence. Invalid
+                // sequences cannot occur in well-formed JSON text;
+                // rejecting them keeps a damaged body from being
+                // half-decoded.
+                let end = pos + utf8_sequence_len(byte);
+                if end > bytes.len() {
+                    return None;
+                }
+                match std::str::from_utf8(&bytes[pos..end]) {
+                    Ok(chunk) => out.push_str(chunk),
+                    Err(_) => return None,
+                }
+                pos = end;
+            }
+        }
+    }
+}
+
+/// Reads the four hex digits of a `\uXXXX` escape starting at `start`.
+fn read_hex4(bytes: &[u8], start: usize) -> Option<u32> {
+    let mut value = 0u32;
+    for i in 0..4 {
+        let digit = match bytes.get(start + i)? {
+            b'0'..=b'9' => (bytes[start + i] - b'0') as u32,
+            b'a'..=b'f' => (bytes[start + i] - b'a' + 10) as u32,
+            b'A'..=b'F' => (bytes[start + i] - b'A' + 10) as u32,
+            _ => return None,
+        };
+        value = value * 16 + digit;
+    }
+    Some(value)
+}
+
+/// Length in bytes of the UTF-8 sequence starting with `lead`.
+fn utf8_sequence_len(lead: u8) -> usize {
+    match lead {
+        0x00..=0x7F => 1,
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => 1, // continuation or invalid lead; from_utf8 rejects it
+    }
+}
+
+/// Skips any JSON value starting at `start` and returns the position
+/// just past it. Used to move over values that are not strings while
+/// looking for a top-level key.
+fn skip_other_value(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut pos = skip_whitespace(bytes, start);
+    match bytes.get(pos)? {
+        b'"' => {
+            let (end, _) = read_string(bytes, pos)?;
+            Some(end)
+        }
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            loop {
+                match bytes.get(pos)? {
+                    b'"' => {
+                        let (end, _) = read_string(bytes, pos)?;
+                        pos = end;
+                    }
+                    b'{' | b'[' => {
+                        depth += 1;
+                        pos += 1;
+                    }
+                    b'}' | b']' => {
+                        if depth == 0 {
+                            return None; // mismatched closer
+                        }
+                        depth -= 1;
+                        pos += 1;
+                        if depth == 0 {
+                            return Some(pos);
+                        }
+                    }
+                    _ => pos += 1,
+                }
+            }
+        }
+        // Number or literal (true/false/null): run to the next
+        // structural character.
+        _ => {
+            while !matches!(
+                bytes.get(pos),
+                None | Some(&b',')
+                    | Some(&b'}')
+                    | Some(&b']')
+                    | Some(&b':')
+                    | Some(&b' ')
+                    | Some(&b'\t')
+                    | Some(&b'\n')
+                    | Some(&b'\r')
+            ) {
+                pos += 1;
+            }
+            Some(pos)
         }
     }
 }
@@ -289,5 +511,118 @@ mod tests {
         );
         assert_eq!(interpret(body, "0.5.0"), Ok(Outcome::UpToDate));
         assert!(interpret("{}", "0.5.0").is_err());
+    }
+
+    #[test]
+    fn json_string_decodes_escapes() {
+        let body = r#"{"name":"quote:\" back\\ slash\/ nl:\n tab:\t cr:\r bs:\u0008 ff:\u000C"}"#;
+        assert_eq!(
+            json_string(body, "name"),
+            Some("quote:\" back\\ slash/ nl:\n tab:\t cr:\r bs:\u{8} ff:\u{c}".into())
+        );
+    }
+
+    #[test]
+    fn json_string_decodes_unicode_escapes() {
+        let body = r#"{"tag_name":"v\u0030\u002E5\u002E0"}"#;
+        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
+    }
+
+    #[test]
+    fn json_string_decodes_surrogate_pairs() {
+        let body = r#"{"name":"emoji \uD83D\uDE00 done"}"#;
+        assert_eq!(
+            json_string(body, "name"),
+            Some("emoji \u{1F600} done".into())
+        );
+    }
+
+    #[test]
+    fn json_string_only_matches_top_level_keys() {
+        // A key inside a nested object must not match.
+        let body = r#"{"release":{"tag_name":"v9.9.9"},"tag_name":"v0.5.0"}"#;
+        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
+        // A key inside another string's value must not match.
+        let body = r#"{"notes":"write \"tag_name\": \"v9.9.9\"","tag_name":"v0.5.0"}"#;
+        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
+        // A key after a nested array must still be found.
+        let body = concat!(
+            r#"{"assets":[{"html_url":"https://github.com/acme/hush/releases/tag/v0.4.9"}],"#,
+            r#""html_url":"https://github.com/acme/hush/releases/tag/v0.5.0"}"#
+        );
+        assert_eq!(
+            json_string(body, "html_url"),
+            Some("https://github.com/acme/hush/releases/tag/v0.5.0".into())
+        );
+        // Whitespace around the key and the colon is fine.
+        assert_eq!(
+            json_string("{ \"tag_name\" : \"v0.5.0\" }", "tag_name"),
+            Some("v0.5.0".into())
+        );
+    }
+
+    #[test]
+    fn json_string_rejects_malformed_input() {
+        // Invalid escape sequence.
+        assert_eq!(json_string(r#"{"a":"\q"}"#, "a"), None);
+        // Lone surrogates, and a high surrogate not followed by \u.
+        assert_eq!(json_string(r#"{"a":"\uD83D"}"#, "a"), None);
+        assert_eq!(json_string(r#"{"a":"\uDC00"}"#, "a"), None);
+        assert_eq!(json_string(r#"{"a":"\uD83Dx"}"#, "a"), None);
+        // Unterminated string.
+        assert_eq!(json_string(r#"{"a":"unterminated}"#, "a"), None);
+        // Unescaped control character inside a string.
+        assert_eq!(json_string("{\"a\":\"ctrl\tchar\"}", "a"), None);
+        // Root is not an object.
+        assert_eq!(json_string("[]", "a"), None);
+        assert_eq!(json_string("not json", "a"), None);
+    }
+
+    #[test]
+    fn interpret_rejects_malformed_answers() {
+        // Truncated body.
+        assert!(interpret(r#"{"tag_name":"v0.5.0"#, "0.4.10").is_err());
+        // Invalid escape inside the tag.
+        assert!(interpret(r#"{"tag_name":"v0.5\uQ0"}"#, "0.4.10").is_err());
+        // tag_name is not a string.
+        assert!(interpret(r#"{"tag_name":123}"#, "0.4.10").is_err());
+    }
+
+    #[test]
+    fn realistic_release_answer_is_interpreted() {
+        // Mirrors a real /releases/latest body: top-level fields, nested
+        // assets with their own urls, braces inside string values,
+        // newlines and indentation.
+        let body = r#"{
+  "url": "https://api.github.com/repos/acme/hush/releases/12345",
+  "assets_url": "https://api.github.com/repos/acme/hush/releases/12345/assets",
+  "upload_url": "https://uploads.github.com/repos/acme/hush/releases/12345/assets{?name,label}",
+  "html_url": "https://github.com/acme/hush/releases/tag/v0.5.0",
+  "id": 12345,
+  "tag_name": "v0.5.0",
+  "target_commitish": "main",
+  "name": "Hush 0.5.0",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-05-01T12:00:00Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/acme/hush/releases/assets/1",
+      "browser_download_url": "https://github.com/acme/hush/releases/download/v0.5.0/hush-setup.exe",
+      "name": "hush-setup.exe",
+      "label": null
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/acme/hush/tarball/v0.5.0",
+  "zipball_url": "https://api.github.com/repos/acme/hush/zipball/v0.5.0"
+}"#;
+        assert_eq!(
+            interpret(body, "0.4.10"),
+            Ok(Outcome::Available {
+                version: "0.5.0".into(),
+                url: "https://github.com/acme/hush/releases/tag/v0.5.0".into()
+            })
+        );
+        assert_eq!(interpret(body, "0.5.0"), Ok(Outcome::UpToDate));
     }
 }
