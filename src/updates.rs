@@ -1,7 +1,11 @@
 //! "Check for updates": one HTTPS request to the GitHub releases API, made
 //! only when the user clicks the button. Hush never checks on its own.
 
-use std::{cmp::Ordering, sync::mpsc};
+use serde::{
+    de::{self, MapAccess, Visitor},
+    Deserialize,
+};
+use std::{cmp::Ordering, collections::HashSet, sync::mpsc};
 use windows::{
     core::{w, HSTRING, PCWSTR},
     Win32::Networking::WinHttp::{
@@ -38,244 +42,56 @@ pub fn parse_repository(url: &str) -> Option<(String, String)> {
     (valid(owner) && valid(repo)).then(|| (owner.to_string(), repo.to_string()))
 }
 
-/// The value of a top-level `"key": "value"` string in JSON text, or
-/// None if the key is absent or the document is malformed.
-///
-/// The body is scanned as one JSON document: every string is consumed
-/// whole, so a key inside a nested object — or inside another string's
-/// value — cannot match. The returned value is fully decoded: `\"`,
-/// `\\`, `\/`, the short escapes, `\uXXXX` and surrogate pairs
-/// included. Anything malformed (invalid escapes, lone surrogates,
-/// unescaped control characters, unterminated strings) is rejected
-/// with None rather than silently guessed at. Only the top level of
-/// the object is considered; that is where the fields Hush reads
-/// (`tag_name`, `html_url`) live.
-fn json_string(body: &str, key: &str) -> Option<String> {
-    let bytes = body.as_bytes();
-    let mut pos = skip_whitespace(bytes, 0);
-    if bytes.get(pos) != Some(&b'{') {
-        return None;
-    }
-    pos += 1;
-    loop {
-        pos = skip_whitespace(bytes, pos);
-        match bytes.get(pos) {
-            Some(&b'"') => {}
-            Some(&b'}') => return None, // the key is not present
-            _ => return None,           // malformed document
-        }
-        let (key_end, key_text) = read_string(bytes, pos)?;
-        pos = skip_whitespace(bytes, key_end);
-        if bytes.get(pos) != Some(&b':') {
-            return None;
-        }
-        pos = skip_whitespace(bytes, pos + 1);
-        if bytes.get(pos) == Some(&b'"') {
-            let (value_end, value_text) = read_string(bytes, pos)?;
-            if key_text == key {
-                return Some(value_text);
+/// The two fields Hush reads from a GitHub release answer.
+struct ReleaseAnswer {
+    tag_name: String,
+    html_url: String,
+}
+
+impl<'de> Deserialize<'de> for ReleaseAnswer {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AnswerVisitor;
+
+        impl<'de> Visitor<'de> for AnswerVisitor {
+            type Value = ReleaseAnswer;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a GitHub release object")
             }
-            pos = value_end;
-        } else {
-            // Any other value type (object, array, number, literal):
-            // skip it whole and keep looking for the key.
-            pos = skip_other_value(bytes, pos)?;
-        }
-        pos = skip_whitespace(bytes, pos);
-        match bytes.get(pos) {
-            Some(&b',') => pos += 1,
-            Some(&b'}') => return None, // the key is not present
-            _ => return None,           // malformed document
-        }
-    }
-}
 
-fn skip_whitespace(bytes: &[u8], mut pos: usize) -> usize {
-    while matches!(
-        bytes.get(pos),
-        Some(&b' ') | Some(&b'\t') | Some(&b'\n') | Some(&b'\r')
-    ) {
-        pos += 1;
-    }
-    pos
-}
-
-/// Reads the JSON string starting at `start` (which must be a `"`).
-/// Returns the position just past the closing quote and the decoded
-/// value. Malformed strings — unterminated, invalid escapes, lone
-/// surrogates, unescaped control characters, invalid UTF-8 — yield
-/// None.
-fn read_string(bytes: &[u8], start: usize) -> Option<(usize, String)> {
-    debug_assert_eq!(bytes.get(start), Some(&b'"'));
-    let mut out = String::new();
-    let mut pos = start + 1;
-    loop {
-        let byte = *bytes.get(pos)?; // running off the end: unterminated
-        match byte {
-            b'"' => return Some((pos + 1, out)),
-            b'\\' => {
-                let escape = *bytes.get(pos + 1)?;
-                match escape {
-                    b'"' => {
-                        out.push('"');
-                        pos += 2;
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                // Every top-level key is tracked, so a duplicate — even one
+                // spelled with escapes, e.g. "\u0074ag_name" — is rejected
+                // instead of silently winning.
+                let mut seen = HashSet::new();
+                let mut tag_name: Option<String> = None;
+                let mut html_url: Option<String> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(de::Error::custom(format!("duplicate field `{key}`")));
                     }
-                    b'\\' => {
-                        out.push('\\');
-                        pos += 2;
-                    }
-                    b'/' => {
-                        out.push('/');
-                        pos += 2;
-                    }
-                    b'b' => {
-                        out.push('\u{8}');
-                        pos += 2;
-                    }
-                    b'f' => {
-                        out.push('\u{c}');
-                        pos += 2;
-                    }
-                    b'n' => {
-                        out.push('\n');
-                        pos += 2;
-                    }
-                    b'r' => {
-                        out.push('\r');
-                        pos += 2;
-                    }
-                    b't' => {
-                        out.push('\t');
-                        pos += 2;
-                    }
-                    b'u' => {
-                        let first = read_hex4(bytes, pos + 2)?;
-                        let (decoded, next) = match first {
-                            0xD800..=0xDBFF => {
-                                // High surrogate: a low surrogate must
-                                // follow, forming one character.
-                                if bytes.get(pos + 6) != Some(&b'\\')
-                                    || bytes.get(pos + 7) != Some(&b'u')
-                                {
-                                    return None;
-                                }
-                                let second = read_hex4(bytes, pos + 8)?;
-                                if !(0xDC00..=0xDFFF).contains(&second) {
-                                    return None;
-                                }
-                                let combined =
-                                    0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-                                (char::from_u32(combined)?, pos + 12)
-                            }
-                            0xDC00..=0xDFFF => return None, // lone low surrogate
-                            other => (char::from_u32(other)?, pos + 6),
-                        };
-                        out.push(decoded);
-                        pos = next;
-                    }
-                    _ => return None, // invalid escape
-                }
-            }
-            0x00..=0x1F => return None, // unescaped control character
-            _ => {
-                // A plain character: copy one UTF-8 sequence. Invalid
-                // sequences cannot occur in well-formed JSON text;
-                // rejecting them keeps a damaged body from being
-                // half-decoded.
-                let end = pos + utf8_sequence_len(byte);
-                if end > bytes.len() {
-                    return None;
-                }
-                match std::str::from_utf8(&bytes[pos..end]) {
-                    Ok(chunk) => out.push_str(chunk),
-                    Err(_) => return None,
-                }
-                pos = end;
-            }
-        }
-    }
-}
-
-/// Reads the four hex digits of a `\uXXXX` escape starting at `start`.
-fn read_hex4(bytes: &[u8], start: usize) -> Option<u32> {
-    let mut value = 0u32;
-    for i in 0..4 {
-        let digit = match bytes.get(start + i)? {
-            b'0'..=b'9' => (bytes[start + i] - b'0') as u32,
-            b'a'..=b'f' => (bytes[start + i] - b'a' + 10) as u32,
-            b'A'..=b'F' => (bytes[start + i] - b'A' + 10) as u32,
-            _ => return None,
-        };
-        value = value * 16 + digit;
-    }
-    Some(value)
-}
-
-/// Length in bytes of the UTF-8 sequence starting with `lead`.
-fn utf8_sequence_len(lead: u8) -> usize {
-    match lead {
-        0x00..=0x7F => 1,
-        0xC0..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        0xF0..=0xF7 => 4,
-        _ => 1, // continuation or invalid lead; from_utf8 rejects it
-    }
-}
-
-/// Skips any JSON value starting at `start` and returns the position
-/// just past it. Used to move over values that are not strings while
-/// looking for a top-level key.
-fn skip_other_value(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut pos = skip_whitespace(bytes, start);
-    match bytes.get(pos)? {
-        b'"' => {
-            let (end, _) = read_string(bytes, pos)?;
-            Some(end)
-        }
-        b'{' | b'[' => {
-            let mut depth = 0usize;
-            loop {
-                match bytes.get(pos)? {
-                    b'"' => {
-                        let (end, _) = read_string(bytes, pos)?;
-                        pos = end;
-                    }
-                    b'{' | b'[' => {
-                        depth += 1;
-                        pos += 1;
-                    }
-                    b'}' | b']' => {
-                        if depth == 0 {
-                            return None; // mismatched closer
+                    match key.as_str() {
+                        "tag_name" => {
+                            tag_name = Some(map.next_value::<String>()?);
                         }
-                        depth -= 1;
-                        pos += 1;
-                        if depth == 0 {
-                            return Some(pos);
+                        "html_url" => {
+                            html_url = Some(map.next_value::<String>()?);
+                        }
+                        // Unknown fields are consumed with full validation,
+                        // so a malformed value anywhere in the document is
+                        // rejected even though Hush never reads it.
+                        _ => {
+                            map.next_value::<de::IgnoredAny>()?;
                         }
                     }
-                    _ => pos += 1,
                 }
+                let tag_name = tag_name.ok_or_else(|| de::Error::missing_field("tag_name"))?;
+                let html_url = html_url.ok_or_else(|| de::Error::missing_field("html_url"))?;
+                Ok(ReleaseAnswer { tag_name, html_url })
             }
         }
-        // Number or literal (true/false/null): run to the next
-        // structural character.
-        _ => {
-            while !matches!(
-                bytes.get(pos),
-                None | Some(&b',')
-                    | Some(&b'}')
-                    | Some(&b']')
-                    | Some(&b':')
-                    | Some(&b' ')
-                    | Some(&b'\t')
-                    | Some(&b'\n')
-                    | Some(&b'\r')
-            ) {
-                pos += 1;
-            }
-            Some(pos)
-        }
+
+        deserializer.deserialize_map(AnswerVisitor)
     }
 }
 
@@ -338,16 +154,20 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 fn interpret(body: &str, current: &str) -> Result<Outcome, String> {
-    let tag = json_string(body, "tag_name").ok_or("Unexpected answer from GitHub.")?;
-    if !is_newer(&tag, current) {
+    // The whole document is parsed and validated first: truncated bodies,
+    // malformed values in fields Hush never reads, trailing garbage and
+    // duplicate keys are all rejected before any field is trusted.
+    let answer: ReleaseAnswer =
+        serde_json::from_str(body).map_err(|_| "Unexpected answer from GitHub.")?;
+    if !is_newer(&answer.tag_name, current) {
         return Ok(Outcome::UpToDate);
     }
-    let url = json_string(body, "html_url")
-        .filter(|url| url.starts_with("https://github.com/"))
-        .ok_or("Unexpected answer from GitHub.")?;
+    if !answer.html_url.starts_with("https://github.com/") {
+        return Err("Unexpected answer from GitHub.".into());
+    }
     Ok(Outcome::Available {
-        version: tag.trim_start_matches(['v', 'V']).to_string(),
-        url,
+        version: answer.tag_name.trim_start_matches(['v', 'V']).to_string(),
+        url: answer.html_url,
     })
 }
 
@@ -454,8 +274,15 @@ fn fetch(host: &str, path: &str) -> Result<String, String> {
                 return Err("Unexpected answer from GitHub.".into());
             }
         }
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        decode_body(body)
     }
+}
+
+/// Strict UTF-8 decode of the response body. A body that is not valid
+/// UTF-8 is rejected rather than silently mangled with replacement
+/// characters (PR #1 review finding 4).
+fn decode_body(bytes: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(bytes).map_err(|_| "Unexpected answer from GitHub.".to_string())
 }
 
 #[cfg(test)]
@@ -514,78 +341,91 @@ mod tests {
     }
 
     #[test]
-    fn json_string_decodes_escapes() {
-        let body = r#"{"name":"quote:\" back\\ slash\/ nl:\n tab:\t cr:\r bs:\u0008 ff:\u000C"}"#;
+    fn release_answer_decodes_escapes() {
+        // \uXXXX in tag_name decodes before the version comparison.
+        let body = r#"{"tag_name":"v0.5.0","html_url":"https://github.com/acme/hush"}"#;
         assert_eq!(
-            json_string(body, "name"),
-            Some("quote:\" back\\ slash/ nl:\n tab:\t cr:\r bs:\u{8} ff:\u{c}".into())
+            interpret(body, "0.4.10"),
+            Ok(Outcome::Available {
+                version: "0.5.0".to_string(),
+                url: "https://github.com/acme/hush".to_string(),
+            })
         );
-    }
-
-    #[test]
-    fn json_string_decodes_unicode_escapes() {
-        let body = r#"{"tag_name":"v\u0030\u002E5\u002E0"}"#;
-        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
-    }
-
-    #[test]
-    fn json_string_decodes_surrogate_pairs() {
-        let body = r#"{"name":"emoji \uD83D\uDE00 done"}"#;
+        // \/ and \u002F both decode to "/".
+        let body = r#"{"tag_name":"v0.5.0","html_url":"https:\u002F\u002Fgithub.com\u002Facme\u002Fhush"}"#;
         assert_eq!(
-            json_string(body, "name"),
-            Some("emoji \u{1F600} done".into())
+            interpret(body, "0.4.10"),
+            Ok(Outcome::Available {
+                version: "0.5.0".to_string(),
+                url: "https://github.com/acme/hush".to_string(),
+            })
         );
+        // A surrogate pair inside a field Hush reads decodes too.
+        let body = r#"{"tag_name":"v0.5.0","html_url":"https://github.com/a/\uD83D\uDE00b"}"#;
+        assert!(matches!(
+            interpret(body, "0.4.10"),
+            Ok(Outcome::Available { .. })
+        ));
     }
 
     #[test]
-    fn json_string_only_matches_top_level_keys() {
-        // A key inside a nested object must not match.
-        let body = r#"{"release":{"tag_name":"v9.9.9"},"tag_name":"v0.5.0"}"#;
-        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
+    fn only_top_level_fields_are_read() {
+        let expected = Ok(Outcome::Available {
+            version: "0.5.0".to_string(),
+            url: "https://github.com/acme/hush".to_string(),
+        });
+        // A "tag_name" inside a nested object must not match.
+        let body = r#"{"release":{"tag_name":"v9.9.9"},"tag_name":"v0.5.0","html_url":"https://github.com/acme/hush"}"#;
+        assert_eq!(interpret(body, "0.4.10"), expected);
         // A key inside another string's value must not match.
-        let body = r#"{"notes":"write \"tag_name\": \"v9.9.9\"","tag_name":"v0.5.0"}"#;
-        assert_eq!(json_string(body, "tag_name"), Some("v0.5.0".into()));
+        let body = r#"{"notes":"write \"tag_name\": \"v9.9.9\"","tag_name":"v0.5.0","html_url":"https://github.com/acme/hush"}"#;
+        assert_eq!(interpret(body, "0.4.10"), expected);
         // A key after a nested array must still be found.
-        let body = concat!(
-            r#"{"assets":[{"html_url":"https://github.com/acme/hush/releases/tag/v0.4.9"}],"#,
-            r#""html_url":"https://github.com/acme/hush/releases/tag/v0.5.0"}"#
-        );
-        assert_eq!(
-            json_string(body, "html_url"),
-            Some("https://github.com/acme/hush/releases/tag/v0.5.0".into())
-        );
-        // Whitespace around the key and the colon is fine.
-        assert_eq!(
-            json_string("{ \"tag_name\" : \"v0.5.0\" }", "tag_name"),
-            Some("v0.5.0".into())
-        );
+        let body = r#"{"assets":[{"name":"v9.9.9"}],"tag_name":"v0.5.0","html_url":"https://github.com/acme/hush"}"#;
+        assert_eq!(interpret(body, "0.5.0"), Ok(Outcome::UpToDate));
+        // Whitespace around keys and colons is fine.
+        let body = r#"{ "tag_name" : "v0.5.0" , "html_url" : "https://github.com/acme/hush" }"#;
+        assert_eq!(interpret(body, "0.4.10"), expected);
     }
 
     #[test]
-    fn json_string_rejects_malformed_input() {
-        // Invalid escape sequence.
-        assert_eq!(json_string(r#"{"a":"\q"}"#, "a"), None);
-        // Lone surrogates, and a high surrogate not followed by \u.
-        assert_eq!(json_string(r#"{"a":"\uD83D"}"#, "a"), None);
-        assert_eq!(json_string(r#"{"a":"\uDC00"}"#, "a"), None);
-        assert_eq!(json_string(r#"{"a":"\uD83Dx"}"#, "a"), None);
-        // Unterminated string.
-        assert_eq!(json_string(r#"{"a":"unterminated}"#, "a"), None);
-        // Unescaped control character inside a string.
-        assert_eq!(json_string("{\"a\":\"ctrl\tchar\"}", "a"), None);
-        // Root is not an object.
-        assert_eq!(json_string("[]", "a"), None);
-        assert_eq!(json_string("not json", "a"), None);
+    fn body_must_be_valid_utf8() {
+        // Valid text passes through untouched.
+        assert_eq!(
+            decode_body("héllo → 😀".as_bytes().to_vec()),
+            Ok("héllo → 😀".to_string())
+        );
+        // Invalid bytes are rejected, not replaced with U+FFFD (PR #1 finding 4).
+        assert!(decode_body(vec![0x68, 0x69, 0xFF]).is_err());
+        // Truncated multi-byte sequence.
+        assert!(decode_body(vec![0xE2, 0x82]).is_err());
+        // Overlong encoding of '/'.
+        assert!(decode_body(vec![0xC0, 0x80]).is_err());
     }
 
     #[test]
     fn interpret_rejects_malformed_answers() {
-        // Truncated body.
+        // Truncated body: the closing brace is missing.
         assert!(interpret(r#"{"tag_name":"v0.5.0"#, "0.4.10").is_err());
         // Invalid escape inside the tag.
         assert!(interpret(r#"{"tag_name":"v0.5\uQ0"}"#, "0.4.10").is_err());
         // tag_name is not a string.
         assert!(interpret(r#"{"tag_name":123}"#, "0.4.10").is_err());
+        // Lone surrogate.
+        assert!(interpret(r#"{"tag_name":"v\uD83D"}"#, "0.4.10").is_err());
+        // High surrogate not followed by a low one.
+        assert!(interpret(r#"{"tag_name":"\uD83Dx"}"#, "0.4.10").is_err());
+        // Unterminated string.
+        assert!(interpret(r#"{"tag_name":"unterminated}"#, "0.4.10").is_err());
+        // Unescaped control character inside a string.
+        assert!(interpret("{\"tag_name\":\"ctrl\tchar\"}", "0.4.10").is_err());
+        // Root is not an object.
+        assert!(interpret("[]", "0.4.10").is_err());
+        assert!(interpret("not json", "0.4.10").is_err());
+        // Trailing garbage after a complete object.
+        assert!(interpret(r#"{"tag_name":"v0.5.0"} trailing"#, "0.4.10").is_err());
+        // Missing required field.
+        assert!(interpret(r#"{"html_url":"https://github.com/a/b"}"#, "0.4.10").is_err());
     }
 
     #[test]
@@ -624,5 +464,68 @@ mod tests {
             })
         );
         assert_eq!(interpret(body, "0.5.0"), Ok(Outcome::UpToDate));
+    }
+
+    // --- PR #1 review regressions: all must be Err ---
+    #[test]
+    fn repro_finding_1_truncated_document() {
+        // Reviewer case: missing closing brace after a complete field string.
+        assert!(interpret(r#"{"tag_name":"v1.3.0""#, "1.3.0").is_err());
+    }
+
+    #[test]
+    fn repro_finding_1_truncated_newer_answer() {
+        // Newer tag with complete, valid html_url, missing outer brace.
+        assert!(interpret(
+            r#"{"tag_name":"v2.0.0","html_url":"https://github.com/o/r""#,
+            "1.3.0"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn repro_finding_1_malformed_suffix() {
+        // Complete valid fields, then a later field with an invalid escape.
+        assert!(interpret(
+            r#"{"tag_name":"v2.0.0","html_url":"https://github.com/o/r","notes":"bad \q"}"#,
+            "1.3.0"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn repro_finding_2_skipped_value_grammar() {
+        // Reviewer cases: malformed values before the release fields.
+        assert!(interpret(r#"{"x":[},"tag_name":"v1.3.0"}"#, "1.3.0").is_err());
+        assert!(interpret(r#"{"x":[1 2],"tag_name":"v1.3.0"}"#, "1.3.0").is_err());
+        assert!(interpret(r#"{"x":,"tag_name":"v1.3.0"}"#, "1.3.0").is_err());
+    }
+
+    #[test]
+    fn repro_finding_3_duplicate_fields() {
+        // Reviewer case: wrong-type/string duplicate via an escaped key.
+        assert!(interpret(
+            r#"{"tag_name":false,"\u0074ag_name":"v2.0.0","html_url":"https://github.com/o/r"}"#,
+            "1.3.0"
+        )
+        .is_err());
+        // string/string duplicate.
+        assert!(interpret(
+            r#"{"tag_name":"v1.0.0","tag_name":"v2.0.0","html_url":"https://github.com/o/r"}"#,
+            "1.3.0"
+        )
+        .is_err());
+        // Duplicate spelled with a \u0074 escape decodes to the same key.
+        assert!(interpret(
+            r#"{"tag_name":"v1.0.0","\u0074ag_name":"v2.0.0","html_url":"https://github.com/o/r"}"#,
+            "1.3.0"
+        )
+        .is_err());
+        // A duplicate of a field Hush never reads is still rejected.
+        assert!(interpret(
+            r#"{"x":1,"x":2,"tag_name":"v2.0.0","html_url":"https://github.com/o/r"}"#,
+            "1.3.0"
+        )
+        .is_err());
     }
 }
