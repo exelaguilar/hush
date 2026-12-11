@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1
+
+**Fixes**
+- Reinstalling or uninstalling Hush no longer fails with *Could not stop
+  the installed Hush process* while the Hush window is open. Setup now
+  closes every Hush process directly, ignores ones that have already
+  exited, and waits until they are gone before replacing files.
+
 ## 1.3.0
 
 **Fixes**

@@ -247,25 +247,159 @@ pub fn system_tool(executable: &str) -> io::Result<Command> {
     Ok(command)
 }
 
+/// Closes every process running `executable` (matched by full path) and
+/// waits until they have exited, so their files can be replaced or deleted.
+///
+/// Hush runs as a tray process plus a window process that exits on its own
+/// when the tray process goes away. A process that is already gone, or exits
+/// while it is being closed, is not an error: only one that is still running
+/// after every attempt is.
 pub fn stop_installed_app(executable: &Path) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    let name = executable
-        .file_stem()
-        .ok_or_else(|| io::Error::other("invalid app path"))?;
-    let script = r#"$ErrorActionPreference = 'Stop'; Get-Process -Name $env:HUSH_PROCESS_NAME -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:HUSH_INSTALLED_EXE } | Stop-Process -Force"#;
-    let status = system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("HUSH_PROCESS_NAME", name)
-        .env("HUSH_INSTALLED_EXE", executable)
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "Could not stop the installed Hush process",
-        ))
+    use std::{
+        ffi::c_void,
+        os::windows::ffi::OsStrExt,
+        time::{Duration, Instant},
+    };
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
     }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(
+            process: *mut c_void,
+            flags: u32,
+            name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+        fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const SNAPPROCESS: u32 = 0x2;
+    const TERMINATE: u32 = 0x1;
+    const QUERY_LIMITED: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_TIMEOUT: u32 = 0x102;
+
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    fn lower(text: &[u16]) -> String {
+        String::from_utf16_lossy(text).to_lowercase()
+    }
+    let wanted_path = lower(&executable.as_os_str().encode_wide().collect::<Vec<_>>());
+    let wanted_name = executable
+        .file_name()
+        .ok_or_else(|| io::Error::other("invalid app path"))?
+        .to_string_lossy()
+        .to_lowercase();
+    let me = std::process::id();
+
+    // PIDs of processes whose executable name matches.
+    let candidates = || -> io::Result<Vec<u32>> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(SNAPPROCESS, 0) };
+        if snapshot == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let snapshot = Handle(snapshot as *mut c_void);
+        let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+        entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+        let mut pids = Vec::new();
+        let mut more = unsafe { Process32FirstW(snapshot.0 as isize, &mut entry) } != 0;
+        while more {
+            let len = entry
+                .exe
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.exe.len());
+            if entry.pid != me && lower(&entry.exe[..len]) == wanted_name {
+                pids.push(entry.pid);
+            }
+            more = unsafe { Process32NextW(snapshot.0 as isize, &mut entry) } != 0;
+        }
+        Ok(pids)
+    };
+    // Opens `pid` if it is still running `executable`.
+    let open = |pid: u32| -> io::Result<Option<Handle>> {
+        let raw = unsafe { OpenProcess(TERMINATE | QUERY_LIMITED | SYNCHRONIZE, 0, pid) };
+        if raw.is_null() {
+            let error = io::Error::last_os_error();
+            // ERROR_INVALID_PARAMETER: the process has already exited.
+            return if error.raw_os_error() == Some(87) {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        let process = Handle(raw);
+        let mut buffer = [0_u16; 1024];
+        let mut size = buffer.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(process.0, 0, buffer.as_mut_ptr(), &mut size) } == 0
+        {
+            // A process that is exiting may no longer report its image.
+            return if unsafe { WaitForSingleObject(process.0, 0) } == WAIT_TIMEOUT {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(None)
+            };
+        }
+        Ok((lower(&buffer[..size as usize]) == wanted_path).then_some(process))
+    };
+
+    let mut last_error = None;
+    for attempt in 0..4 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let mut error = None;
+        let mut running = Vec::new();
+        for pid in candidates()? {
+            match open(pid) {
+                Ok(Some(process)) => running.push((pid, process)),
+                Ok(None) => {}
+                Err(e) => error = Some(format!("process {pid}: {e}")),
+            }
+        }
+        if running.is_empty() && error.is_none() {
+            return Ok(());
+        }
+        for (_, process) in &running {
+            // Fails harmlessly when the process is already exiting.
+            unsafe { TerminateProcess(process.0, 1) };
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for (pid, process) in &running {
+            let wait = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32;
+            if unsafe { WaitForSingleObject(process.0, wait) } == WAIT_TIMEOUT {
+                error = Some(format!("process {pid} did not exit"));
+            }
+        }
+        last_error = error;
+    }
+    Err(io::Error::other(format!(
+        "Could not stop the installed Hush process ({})",
+        last_error.unwrap_or_else(|| "it kept starting again".into())
+    )))
 }
 
 /// The service every Windows audio service depends on.
@@ -525,7 +659,7 @@ pub fn replace_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_file, start_order, stop_order};
+    use super::{lock_file, start_order, stop_installed_app, stop_order};
     use std::time::Duration;
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -595,5 +729,36 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         drop(holder);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn stopping_the_app_closes_every_copy_and_tolerates_exited_ones() {
+        let dir = std::env::temp_dir().join(format!("hush-stop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("hush-stop-test.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        std::fs::copy(
+            std::path::Path::new(&system).join(r"System32\ping.exe"),
+            &exe,
+        )
+        .unwrap();
+        let spawn = || {
+            std::process::Command::new(&exe)
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        // Nothing running is fine.
+        stop_installed_app(&exe).unwrap();
+        let mut first = spawn();
+        let mut second = spawn();
+        // One copy exits on its own while the other is still running.
+        second.kill().unwrap();
+        stop_installed_app(&exe).unwrap();
+        assert!(first.try_wait().unwrap().is_some());
+        let _ = second.wait();
+        // The executable is no longer in use.
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
