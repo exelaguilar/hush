@@ -113,6 +113,21 @@ now** can fall back to an elevated repair once.
 
 Requires Rust (stable, MSVC toolchain) on Windows.
 
+On Linux (CI and non-Windows checks), `hush-apo` uses cpal, which needs ALSA
+development headers plus a package providing `pkg-config`. The package names
+vary by distribution; the requirement is the same (ALSA development headers +
+`pkg-config`):
+
+- Debian/Ubuntu: `libasound2-dev` + `pkg-config`
+- Fedora/RHEL: `alsa-lib-devel` + `pkgconf-pkg-config`
+- Arch Linux: `alsa-lib` + `pkgconf`
+- openSUSE: `libasound2-devel` + `pkg-config`
+
+For example, on Debian/Ubuntu (which is also what the Linux CI job installs):
+`sudo apt install libasound2-dev pkg-config`. The workspace commands below are
+unchanged (`--exclude hush-installer --locked`); `hush-installer` is Windows-only
+and is excluded.
+
 ```powershell
 cargo build --release --workspace --exclude hush-installer --offline --locked
 cargo test --workspace --exclude hush-installer --all-targets --offline --locked

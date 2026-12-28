@@ -185,7 +185,9 @@ limiter delays, so it can differ from the reported estimate.
 - registers the COM class and APO entry under `HKLM\SOFTWARE\Classes`;
 - adds the CLSID and processing mode to the microphone's `FxProperties`
   endpoint-effect (EFX) slot after checking that the values are empty or
-  already match Hush's values;
+  already match Hush's values. Some basic USB microphones have no
+  `FxProperties` key; Setup then creates it (`src/fx_key.rs`). Uninstall
+  leaves the empty key, which has no effect;
 - creates `%ProgramData%\Hush` for user tuning, with read access for the
   audio engine, and `%ProgramData%\HushRuntime` for engine output, with
   read-only user access and write access for the restricted audio service;

@@ -124,7 +124,12 @@ fn main() -> eframe::Result {
     }
     if args.iter().any(|arg| arg == ipc::WINDOW_FLAG) {
         // If a window is already open, it comes forward instead.
+        hush_apo::settings::trace_event(&format!(
+            "window: process starting (pid {})",
+            std::process::id()
+        ));
         let Some(_window) = instance::acquire(r"Local\Hush.Window", ipc::EV_WINDOW_SHOW) else {
+            hush_apo::settings::trace_error("window: a window instance already exists; this --window process exits without creating a window");
             return Ok(());
         };
         return ui::run(page);

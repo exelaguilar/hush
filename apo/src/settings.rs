@@ -504,10 +504,58 @@ fn debug_enabled() -> bool {
 
 /// Always recorded: something the user may need to know went wrong.
 pub fn trace_error(message: &str) {
+    record(message, true);
+}
+
+/// Records a diagnostic milestone, only when debugging is enabled or
+/// `HUSH_NATIVE_DIAG` is set; normal use writes nothing. The native-UI
+/// acceptance probe sets that variable before launch. It adds a user-writable
+/// diagnostics log, for where the event-log source is unregistered or
+/// `%ProgramData%` is not writable.
+pub fn trace_event(message: &str) {
+    record(message, false);
+}
+
+fn record(message: &str, always: bool) {
+    let debug = debug_enabled();
+    let probe = std::env::var_os("HUSH_NATIVE_DIAG").is_some();
     #[cfg(windows)]
-    event_log(message);
-    if debug_enabled() {
+    if always || debug || probe {
+        event_log(message);
+    }
+    #[cfg(not(windows))]
+    let _ = always;
+    if debug {
         trace_file(message);
+    }
+    if probe {
+        trace_diag_file(message);
+    }
+}
+
+/// Appends one timestamped, PID-tagged line to `%APPDATA%\Hush\diagnostics.log`.
+/// User-writable and collected by the probe before the guest rolls back; the
+/// reliable channel for native-run evidence when the event log / `%ProgramData%`
+/// trace file are unavailable.
+fn trace_diag_file(message: &str) {
+    use std::io::Write;
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let path = PathBuf::from(appdata).join("Hush").join("diagnostics.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{millis}] pid={} {message}", std::process::id());
     }
 }
 

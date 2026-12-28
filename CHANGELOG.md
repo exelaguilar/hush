@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.2
+
+**Fixes**
+- Noise removal can now be set up on microphones whose driver has no audio
+  effects entry in Windows, such as some basic USB microphones. Setup used to
+  stop with *The system cannot find the file specified (os error 2)*.
+
+**A tidier window**
+- The sidebar button sits next to the Hush name in the sidebar.
+- Main buttons are dark on light and light on dark, so your accent color
+  marks what is selected or in focus.
+
 ## 1.3.1
 
 **Fixes**

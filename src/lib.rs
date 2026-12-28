@@ -15,6 +15,9 @@ pub mod repair_report;
 pub mod device_registry;
 
 #[cfg(windows)]
+pub mod fx_key;
+
+#[cfg(windows)]
 pub mod windows_setup_paths;
 
 pub const APP_NAME: &str = "Hush";

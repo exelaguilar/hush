@@ -248,7 +248,8 @@ pub fn run(page: Option<String>) -> eframe::Result {
         centered,
         ..Default::default()
     };
-    eframe::run_native(
+    settings::trace_event("window: starting eframe::run_native");
+    let result = eframe::run_native(
         "Hush",
         options,
         Box::new(move |cc| {
@@ -256,7 +257,12 @@ pub fn run(page: Option<String>) -> eframe::Result {
             app.sync_caption(&cc.egui_ctx, cc);
             Ok(Box::new(app))
         }),
-    )
+    );
+    match &result {
+        Ok(_) => settings::trace_event("window: eframe exited (the window was closed)"),
+        Err(error) => settings::trace_error(&format!("window: eframe failed: {error}")),
+    }
+    result
 }
 
 impl HushApp {
@@ -862,9 +868,7 @@ impl eframe::App for HushApp {
                                 top: theme::SPACE_8 as i8,
                                 bottom: theme::SPACE_8 as i8,
                             }))
-                            .show(ui, |ui| {
-                                theme::compact(ui, |ui| self.header(ui, sidebar_open))
-                            });
+                            .show(ui, |ui| theme::compact(ui, |ui| self.header(ui)));
                         egui::CentralPanel::default()
                             .frame(egui::Frame::NONE)
                             .show(ui, |ui| {

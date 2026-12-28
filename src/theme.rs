@@ -130,7 +130,9 @@ pub fn accent(ctx: &egui::Context, chosen: Option<[u8; 3]>) {
                 adjusted = adjusted.lerp_to_gamma(ink, 0.25);
             }
             p.primary = adjusted;
-            p.accent_soft = p.card.lerp_to_gamma(adjusted, if dark { 0.25 } else { 0.15 });
+            p.accent_soft = p
+                .card
+                .lerp_to_gamma(adjusted, if dark { 0.25 } else { 0.15 });
             p.primary_foreground = if contrast(adjusted, Color32::WHITE) >= 4.5 {
                 Color32::WHITE
             } else {
@@ -604,19 +606,58 @@ pub fn mic_position(ui: &mut Ui, desk_mic: &mut Option<bool>, keep_saved: bool) 
         });
 }
 
-/// Filled teal button (one per screen, for the main action).
+/// Primary action button: inverse neutral per the family default —
+/// background and border `text`, foreground `bg` — with hover/press steps
+/// toward the soft neutral and a 2 px accent focus ring. One per screen,
+/// for the main action. A custom accent leaves these resting colors
+/// unchanged; teal stays reserved for focus, selection and emphasis.
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     let p = palette(ui);
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .color(p.primary_foreground)
-                .family(semibold()),
-        )
-        .fill(p.primary)
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(CONTROL_RADIUS)),
-    )
+    let enabled = ui.is_enabled();
+    let rest = if enabled {
+        p.foreground
+    } else {
+        p.foreground.gamma_multiply(0.55)
+    };
+    let hover = rest.lerp_to_gamma(p.muted, 0.16);
+    let press = rest.lerp_to_gamma(p.muted, 0.34);
+    let ink = if enabled {
+        p.background
+    } else {
+        p.muted_foreground
+    };
+    let response = ui
+        .scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            for (state, fill) in [
+                (&mut w.inactive, rest),
+                (&mut w.hovered, hover),
+                (&mut w.active, press),
+            ] {
+                // Button frames read `weak_bg_fill`; `bg_fill` is set too so
+                // the override holds whichever the style resolves.
+                state.bg_fill = fill;
+                state.weak_bg_fill = fill;
+                state.bg_stroke = Stroke::new(1.0, fill);
+                state.fg_stroke = Stroke::new(1.0, ink);
+            }
+            w.open = w.active;
+            ui.add(
+                egui::Button::new(RichText::new(text).color(ink).family(semibold()))
+                    .corner_radius(CornerRadius::same(CONTROL_RADIUS)),
+            )
+        })
+        .inner;
+    if response.has_focus() {
+        // Family focus contract: 2 px accent ring at a 2 px offset.
+        ui.painter().rect_stroke(
+            response.rect.expand(2.0),
+            CONTROL_RADIUS + 2,
+            Stroke::new(2.0, p.primary),
+            StrokeKind::Outside,
+        );
+    }
+    response
 }
 
 /// Outline button.

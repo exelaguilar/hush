@@ -179,9 +179,20 @@ impl HushApp {
             }
         };
         if expanded {
-            ui.horizontal(brand);
+            // Family frame contract: the toggle sits at the trailing edge of
+            // the brand row.
+            ui.horizontal(|ui| {
+                brand(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.sidebar_toggle(ui, true);
+                });
+            });
         } else {
-            ui.vertical_centered(brand);
+            // Rail mode: the same toggle, centered below the mark.
+            ui.vertical_centered(|ui| {
+                brand(ui);
+                self.sidebar_toggle(ui, false);
+            });
         }
         ui.add_space(brand_gap);
         if expanded {
@@ -428,9 +439,10 @@ impl HushApp {
             });
     }
 
-    /// One row: sidebar toggle and the microphone on the left, the noise
-    /// removal switch on the right. Live status lives in the sidebar card.
-    pub(in crate::ui) fn header(&mut self, ui: &mut egui::Ui, expanded: bool) {
+    /// One row: the microphone on the left, the noise removal switch on the
+    /// right. Live status lives in the sidebar card; the sidebar toggle lives
+    /// in the sidebar's brand row.
+    pub(in crate::ui) fn header(&mut self, ui: &mut egui::Ui) {
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), theme::CONTROL),
             egui::Layout::right_to_left(egui::Align::Center),
@@ -445,9 +457,6 @@ impl HushApp {
                 ui.label(theme::semibold_text("Noise removal"));
                 ui.add_space(theme::SPACE_8);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = theme::SPACE_4;
-                    self.sidebar_toggle(ui, expanded);
-                    ui.add_space(theme::SPACE_4);
                     let mic = self.selected_mic_name().unwrap_or("No microphone selected");
                     theme::inspect_label(ui, theme::semibold_text(mic), mic);
                 });
