@@ -17,7 +17,8 @@
 //!   * copies hush_apo.dll to %ProgramFiles%\Hush
 //!   * registers its COM class + APO entry under HKLM\SOFTWARE\Classes
 //!   * adds 1-2 values to the chosen endpoint's FxProperties key, only if
-//!     those values are empty (another product's effect is never replaced)
+//!     those values are empty (another product's effect is never replaced);
+//!     creates that key first if the microphone's driver did not
 //!   * creates %ProgramData%\Hush (settings) and %ProgramData%\HushRuntime (status)
 //!   * restarts the Windows Audio service so the change takes effect
 //!
@@ -648,7 +649,10 @@ mod windows_main {
             planned.push((format!("{FX_MODES},7"), modes.to_reg_value()));
         }
 
-        out.line(format!("Installing Hush noise removal on: {}", endpoint.name));
+        out.line(format!(
+            "Installing Hush noise removal on: {}",
+            endpoint.name
+        ));
         out.line(format!(
             "  endpoint {} ({} slot)",
             endpoint.id,
@@ -659,12 +663,14 @@ mod windows_main {
         }
 
         // Refuse to replace anything that is not ours.
-        let fx = hklm()
+        let device = hklm()
             .open_subkey_with_flags(
-                fx_path(endpoint.flow, &endpoint.id),
-                KEY_READ | KEY_SET_VALUE,
+                format!(r"{MMDEVICES}\{}\{}", endpoint.flow.key(), endpoint.id),
+                KEY_READ,
             )
-            .context("opening the microphone's FxProperties key for writing")?;
+            .context("opening the microphone's registry key")?;
+        let fx = hush::fx_key::open_or_create(&device)
+            .context("opening or creating the microphone's FxProperties key")?;
         let mut existing = Vec::new();
         for (name, value) in &planned {
             let previous = raw_value(&fx, name)?;
@@ -1094,7 +1100,10 @@ mod windows_main {
     /// any registry change.
     fn summarize(steps: &[Step], restarted: bool) -> (&'static str, String) {
         if steps.is_empty() {
-            return ("waiting", "No microphone is set up for noise removal.".into());
+            return (
+                "waiting",
+                "No microphone is set up for noise removal.".into(),
+            );
         }
         if let Some(name) = steps.iter().find_map(|step| match step {
             Step::Conflict { name } => Some(name),

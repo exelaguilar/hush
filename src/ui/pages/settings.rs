@@ -68,8 +68,7 @@ impl HushApp {
                 208.0,
                 |ui| {
                     let options = prefs::Appearance::ALL.map(|item| (item, item.label()));
-                    if let Some(appearance) =
-                        theme::segmented(ui, self.prefs.appearance, &options)
+                    if let Some(appearance) = theme::segmented(ui, self.prefs.appearance, &options)
                     {
                         self.prefs.appearance = appearance;
                         ui.ctx().set_theme(appearance.preference());

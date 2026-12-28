@@ -238,8 +238,18 @@ fn local_date(unix: u64) -> Option<String> {
 
 fn format_date(year: u16, month: u16, day: u16) -> Option<String> {
     const MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August", "September",
-        "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     let name = MONTHS.get(usize::from(month).checked_sub(1)?)?;
     Some(format!("{name} {day}, {year}"))
@@ -249,8 +259,14 @@ fn format_date(year: u16, month: u16, day: u16) -> Option<String> {
 mod tests {
     #[test]
     fn dates_read_like_people_write_them() {
-        assert_eq!(super::format_date(2026, 11, 30).as_deref(), Some("November 30, 2026"));
-        assert_eq!(super::format_date(2024, 2, 29).as_deref(), Some("February 29, 2024"));
+        assert_eq!(
+            super::format_date(2026, 11, 30).as_deref(),
+            Some("November 30, 2026")
+        );
+        assert_eq!(
+            super::format_date(2024, 2, 29).as_deref(),
+            Some("February 29, 2024")
+        );
         assert_eq!(super::format_date(2026, 0, 1), None);
         assert_eq!(super::format_date(2026, 13, 1), None);
     }
@@ -259,6 +275,9 @@ mod tests {
     fn unix_zero_is_a_real_local_date() {
         // 1970-01-01 UTC is Dec 31 or Jan 1 depending on the time zone.
         let date = super::local_date(0).unwrap();
-        assert!(date == "January 1, 1970" || date == "December 31, 1969", "{date}");
+        assert!(
+            date == "January 1, 1970" || date == "December 31, 1969",
+            "{date}"
+        );
     }
 }

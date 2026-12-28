@@ -779,10 +779,9 @@ struct Shared {
     talking: Arc<AtomicBool>,
 }
 
-/// Raises the worker to MMCSS "Pro Audio" scheduling so busy systems (games)
-/// do not starve it; reverted when the thread ends.
-#[cfg(windows)]
 /// Adds this thread's CPU time since the last call to the status counter.
+/// Platform-neutral: on non-Windows `thread_cpu_ns` returns `None` and this
+/// is a no-op, so the worker loop stays identical on every platform.
 fn publish_worker_cpu() {
     thread_local! {
         static LAST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -829,6 +828,9 @@ fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
+/// Raises the worker to MMCSS "Pro Audio" scheduling so busy systems (games)
+/// do not starve it; reverted when the thread ends.
+#[cfg(windows)]
 struct ProAudioPriority(Option<windows::Win32::Foundation::HANDLE>);
 
 #[cfg(windows)]

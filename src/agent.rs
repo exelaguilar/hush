@@ -207,6 +207,7 @@ impl Agent {
             at.elapsed() < SPAWN_GRACE && matches!(child.try_wait(), Ok(None))
         });
         if ipc::window_running() || starting {
+            settings::trace_event("agent: window already running or starting; signaling the existing window instead of spawning a new one");
             // This process just got the click; let the window take focus.
             unsafe {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -218,6 +219,9 @@ impl Agent {
             return;
         }
         let Ok(exe) = std::env::current_exe() else {
+            settings::trace_error(
+                "agent: cannot determine the current executable; the window was not opened",
+            );
             return;
         };
         unsafe {
@@ -229,8 +233,16 @@ impl Agent {
             command.args([ipc::PAGE_FLAG, page]);
         }
         match command.spawn() {
-            Ok(child) => self.window = Some((child, Instant::now())),
-            Err(error) => settings::trace(&format!("agent: could not open the window: {error}")),
+            Ok(child) => {
+                settings::trace_event(&format!(
+                    "agent: window process spawned (pid {})",
+                    child.id()
+                ));
+                self.window = Some((child, Instant::now()))
+            }
+            Err(error) => settings::trace_error(&format!(
+                "agent: could not spawn the window process: {error}"
+            )),
         }
     }
 
@@ -473,7 +485,12 @@ pub fn run(open: bool, page: Option<String>) {
     while !agent.quitting {
         let result = unsafe { MsgWaitForMultipleObjects(Some(&handles), false, 1000, QS_ALLINPUT) };
         match result.0.wrapping_sub(WAIT_OBJECT_0.0) {
-            1 => agent.open_window(ipc::take_page_request().as_deref()),
+            1 => {
+                settings::trace_event(
+                    "agent: show activation received (EV_SHOW); opening the window",
+                );
+                agent.open_window(ipc::take_page_request().as_deref())
+            }
             2 => agent.start_repair(health::ActionKind::Repair, false, true),
             3 => agent.start_repair(health::ActionKind::Restart, false, true),
             4 => agent.quitting = true,
